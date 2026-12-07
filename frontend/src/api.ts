@@ -7,6 +7,8 @@ import {
   NilaiSPD,
   RekapOPD,
   AkunOPD,
+  NilaiSPO,
+  KategoriIipd,
 } from './types';
 
 export const URUSAN = [
@@ -96,20 +98,25 @@ export const PARAMETER_KEMANFAATAN: Record<string, [string, string, string]> = {
 // surat penugasan, undangan bimtek, dsb) -- untuk baris ini modal menampilkan
 // kolom nomor dan tanggal surat/dokumen tambahan. Harus sama persis dengan
 // iga.INDIKATOR_PERLU_DOKUMEN di backend.
-export const INDIKATOR_PERLU_DOKUMEN = [16, 17, 18, 20, 21, 22, 23, 24, 28, 31];
+export const INDIKATOR_PERLU_DOKUMEN = [1, 2, 3, 5, 6, 7, 8, 9, 13, 16];
+
+// Nomor lokal indikator SID/SIPD yang punya perlakuan khusus. Harus sama persis dengan
+// iga.NOMOR_KEMANFAATAN di backend (nomor 33 di Lampiran II IID; SANDO menomori 1-20).
+export const NOMOR_KEMANFAATAN = 18;
 
 // Ekstensi berkas yang diterima per indikator SID. Default PDF saja, kecuali
-// indikator 35 (Video inovasi daerah, wajib video) dan indikator 25 & 30
+// indikator 20 (Video inovasi daerah, wajib video) dan indikator 10 & 15
 // (Sosialisasi Inovasi Daerah, Layanan Terintegrasi -- PDF atau gambar).
 // Harus sama persis dengan iga.ekstensi_sid_diizinkan() di backend --
 // pengecekan yang sesungguhnya tetap dilakukan di server, ini cuma untuk
 // atribut `accept` dan pesan bantuan di formulir.
 export const EKSTENSI_SPD = ['pdf'];
+export const EKSTENSI_SPO = ['pdf'];
 export const EKSTENSI_SID_DEFAULT = ['pdf'];
 export const EKSTENSI_SID_GAMBAR = ['pdf', 'jpg', 'jpeg', 'png'];
 export const EKSTENSI_SID_VIDEO = ['mp4', 'mov', 'avi', 'mkv', 'webm', 'wmv', 'm4v', '3gp', 'mpeg', 'mpg'];
-const INDIKATOR_SID_VIDEO = [35];
-const INDIKATOR_SID_GAMBAR = [25, 30];
+const INDIKATOR_SID_VIDEO = [20];
+const INDIKATOR_SID_GAMBAR = [10, 15];
 
 export function ekstensiSidDiizinkan(nomorIndikator: number): string[] {
   if (INDIKATOR_SID_VIDEO.includes(nomorIndikator)) return EKSTENSI_SID_VIDEO;
@@ -120,6 +127,25 @@ export function ekstensiSidDiizinkan(nomorIndikator: number): string[] {
 export function acceptBerkas(ekstensi: string[]): string {
   return ekstensi.map((e) => `.${e}`).join(',');
 }
+
+// Lima kategori nilai akhir IIPD (juknis IIPD), dari terendah. Batas bawah eksklusif ("> 20,00")
+// kecuali kelompok pertama. Harus sama dengan iga.KATEGORI_IIPD di backend. Kategori IID
+// kabupaten (admin) berbeda dan tidak memakai tabel ini.
+export const URUTAN_KATEGORI_IIPD: KategoriIipd[] = [
+  'Belum Berkembang',
+  'Kurang Inovatif',
+  'Cukup Inovatif',
+  'Inovatif',
+  'Sangat Inovatif',
+];
+
+export const KATEGORI_IIPD: Record<KategoriIipd, { rentang: string; badge: string }> = {
+  'Belum Berkembang': { rentang: '0,00 - 20,00', badge: 'bg-rose-100 text-rose-800 border border-rose-300' },
+  'Kurang Inovatif': { rentang: '> 20,00 - 40,00', badge: 'bg-orange-100 text-orange-800 border border-orange-300' },
+  'Cukup Inovatif': { rentang: '> 40,00 - 60,00', badge: 'bg-amber-100 text-amber-800 border border-amber-300' },
+  Inovatif: { rentang: '> 60,00 - 80,00', badge: 'bg-blue-100 text-blue-800 border border-blue-300' },
+  'Sangat Inovatif': { rentang: '> 80,00 - 100,00', badge: 'bg-emerald-100 text-emerald-800 border border-emerald-300' },
+};
 
 export const KLASIFIKASI_KEMATANGAN: Record<
   'danger' | 'warning' | 'hijau',
@@ -562,6 +588,48 @@ export async function deleteBerkasSpd(indikatorId: number, berkasId: number): Pr
   if (!res.ok) throw new Error(await extractError(res, 'Gagal menghapus berkas SPD'));
 }
 
+// ---------------- SPO (Satuan Perangkat Daerah, IIPD): halaman admin OPD ----------------
+// OPD tidak pernah dikirim: server memakai OPD akun yang masuk, dan hanya operator dengan
+// is_admin_opd yang diizinkan.
+
+export async function fetchSpoData(): Promise<NilaiSPO[]> {
+  const res = await fetch(`${API_BASE}/api/spo`, { headers: getHeaders() });
+  if (!res.ok) throw new Error(await extractError(res, 'Gagal mengambil data Satuan Perangkat Daerah'));
+  return await res.json();
+}
+
+export async function updateSpo(
+  indikatorId: number,
+  data: { pilihan: number; keterangan?: string; tautan?: string }
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/spo/${indikatorId}`, {
+    method: 'PUT',
+    headers: getHeaders(),
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) throw new Error(await extractError(res, 'Gagal menyimpan nilai Satuan Perangkat Daerah'));
+}
+
+export async function uploadBerkasSpo(indikatorId: number, file: File): Promise<void> {
+  const formData = new FormData();
+  formData.append('berkas', file);
+
+  const res = await fetch(`${API_BASE}/api/spo/${indikatorId}/berkas`, {
+    method: 'POST',
+    headers: getAuthHeader(),
+    body: formData,
+  });
+  if (!res.ok) throw new Error(await extractError(res, 'Gagal mengunggah berkas'));
+}
+
+export async function deleteBerkasSpo(indikatorId: number, berkasId: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/spo/${indikatorId}/berkas/${berkasId}`, {
+    method: 'DELETE',
+    headers: getHeaders(),
+  });
+  if (!res.ok) throw new Error(await extractError(res, 'Gagal menghapus berkas'));
+}
+
 export async function fetchRekapOpd(): Promise<RekapOPD[]> {
   const res = await fetch(`${API_BASE}/api/statistik/opd`, { headers: getHeaders() });
   if (!res.ok) throw new Error(await extractError(res, 'Gagal mengambil rekapitulasi OPD'));
@@ -587,6 +655,7 @@ export async function createAkunOpd(data: {
   opd_id: number;
   nip?: string;
   telepon?: string;
+  is_admin_opd?: boolean;
 }): Promise<AkunOPD> {
   const res = await fetch(`${API_BASE}/api/akun-opd`, {
     method: 'POST',
@@ -594,6 +663,18 @@ export async function createAkunOpd(data: {
     body: JSON.stringify(data),
   });
   if (!res.ok) throw new Error(await extractError(res, 'Gagal membuat akun OPD'));
+  return await res.json();
+}
+
+// Menunjuk atau mencabut admin OPD (boleh mengisi SPO OPD-nya). Berlaku juga untuk akun yang
+// dibuat otomatis lewat SSO Esa Office.
+export async function aturAdminOpd(id: number, isAdminOpd: boolean): Promise<AkunOPD> {
+  const res = await fetch(`${API_BASE}/api/akun-opd/${id}/admin-opd`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify({ is_admin_opd: isAdminOpd }),
+  });
+  if (!res.ok) throw new Error(await extractError(res, 'Gagal mengubah hak admin OPD'));
   return await res.json();
 }
 

@@ -20,8 +20,13 @@ Django 5 + Django Ninja di belakang, React di depan.
                                   verifikasi bukti per indikator
                                   ekspor CSV saat window IGA buka
 
-Sistem menghitung **proyeksi Indeks Inovasi Daerah** memakai rumus asli Lampiran I
-butir XI.B, dan menampilkannya dalam dua versi:
+Sistem menghitung **dua indeks** dari data inovasi yang sama:
+
+- **IID kabupaten** (akun Admin/Verifikator) — rumus asli Lampiran I butir XI.B, di bawah ini.
+- **IIPD per Perangkat Daerah** (akun operator) — adaptasi juknis IID untuk satu OPD, lihat
+  [Indeks Inovasi Perangkat Daerah](#indeks-inovasi-perangkat-daerah-iipd).
+
+IID kabupaten ditampilkan dalam dua versi:
 
 - **Klaim** — memakai parameter yang dipilih OPD sendiri.
 - **Terverifikasi** — hanya nilai yang sudah dibenarkan verifikator, dan hanya
@@ -30,7 +35,8 @@ butir XI.B, dan menampilkannya dalam dua versi:
 Angka kedua yang dibawa ke rapat. Selisihnya menunjukkan OPD mana yang melaporkan
 lebih baik daripada kenyataannya.
 
-Struktur penilaian mengikuti Lampiran II:
+Struktur penilaian IID mengikuti Lampiran II. Nomor indikator SID di SANDO dimulai dari 1
+(1-20; di Lampiran II bernomor 16-35), sedangkan SPD tetap 1-15:
 
 | Aspek | Isi | Skor maks | Porsi |
 |---|---|---|---|
@@ -50,17 +56,17 @@ maksimum. Beranda menampilkan urusan mana yang masih kosong.
 **Pembagi MAX(14, n).** Melaporkan kurang dari 14 inovasi tetap dibagi 14, jadi
 rata-rata kematangan ikut turun. Sistem menampilkan berapa "kursi kosong" tersisa.
 
-**Syarat umur inovasi.** Penerapan harus antara 1 Januari 2025 dan 31 Desember
+**Syarat umur inovasi** (IID/IGA saja; IIPD tidak memakainya). Penerapan harus antara 1 Januari 2025 dan 31 Desember
 2026, atau ada pengembangan dalam rentang itu. Rancang bangun minimal 300 kata.
 Inovasi yang gagal syarat ini ditandai dan tidak ikut diekspor.
 
 **Indikator tanpa bukti dukung tidak menyumbang skor.** Berlaku sama untuk
-SPD dan SID: memilih parameter 1–3 tidak langsung terhitung — skor baris itu
-tetap nol sampai ada bukti dukungnya (Bapperida untuk SPD, OPD pelapor untuk
-SID). Bukti dukung boleh berupa **berkas terunggah atau tautan** — dokumen di
+SPD, SPO, dan SID: memilih skor/parameter tidak langsung terhitung — skor baris itu
+tetap nol sampai ada bukti dukungnya (Bapperida untuk SPD, admin OPD untuk SPO,
+OPD pelapor untuk SID). Bukti dukung boleh berupa **berkas terunggah atau tautan** — dokumen di
 atas 1 MB tidak lolos batas unggah, jadi tautan (mis. Google Drive) dipakai
-sebagai gantinya dan tetap membuka skor. `NilaiSPD.skor` dan `NilaiSID.skor`
-sama-sama mengecek `daftar_berkas.exists() or tautan` sebelum menghitung
+sebagai gantinya dan tetap membuka skor. `NilaiSPD.skor`, `NilaiSPO.skor`, dan
+`NilaiSID.skor` sama-sama mengecek ada-tidaknya berkas atau tautan sebelum menghitung
 `bobot x pilihan` — satu-satunya titik sumber kebenaran, dipakai baik untuk
 baris individual maupun agregat `skor_klaim`/`skor_terverifikasi`. Klaim
 tanpa bukti sama sekali tidak boleh memengaruhi proyeksi indeks.
@@ -68,9 +74,9 @@ tanpa bukti sama sekali tidak boleh memengaruhi proyeksi indeks.
 Setiap kali OPD mengubah bukti, status verifikasinya otomatis kembali ke
 "menunggu". Bukti lama tidak bisa diam-diam diganti setelah disetujui.
 
-**Format berkas dibatasi per jenis bukti.** SPD selalu PDF. SID juga PDF
-secara default, kecuali indikator 35 (Video inovasi daerah) yang hanya
-menerima berkas video, dan indikator 25 & 30 (Sosialisasi Inovasi Daerah,
+**Format berkas dibatasi per jenis bukti.** SPD dan SPO selalu PDF. SID juga PDF
+secara default, kecuali indikator 20 (Video inovasi daerah) yang hanya
+menerima berkas video, dan indikator 10 & 15 (Sosialisasi Inovasi Daerah,
 Layanan Terintegrasi) yang menerima PDF maupun gambar (JPG/PNG) — keduanya
 lazim berupa tangkapan layar atau foto kegiatan, bukan dokumen resmi.
 `iga.ekstensi_sid_diizinkan()` menyimpan pemetaan ini, dipakai endpoint
@@ -86,7 +92,7 @@ sebelum baris databasenya dibuang, jadi tidak ada berkas yang nyangkut tak
 terjangkau di R2 seperti pada model lama (satu `FileField` per baris, di mana
 unggahan kedua menimpa referensi ke berkas pertama tanpa menghapusnya).
 
-**Indikator 33 (Kemanfaatan Inovasi) punya 6 basis ukur, OPD pilih satu.**
+**Indikator 18 (Kemanfaatan Inovasi; nomor 33 di Lampiran II) punya 6 basis ukur, OPD pilih satu.**
 Sesuai Lampiran II butir 33 a–f, ambang parameter 1–3 berbeda tergantung basis
 yang dipakai (jumlah penerima manfaat, cakupan unit, efisiensi belanja,
 penambahan pendapatan, jumlah produk, atau tren kinerja) — bobot indikatornya
@@ -96,6 +102,58 @@ tercampur. `iga.PARAMETER_KEMANFAATAN` menyimpan keenam set ambang itu;
 `baris_nilai()` di `api.py` menukar `parameter_1/2/3` yang ditampilkan sesuai
 basis tersimpan. Memilih parameter 1–3 tanpa memilih basis dulu ditolak API
 (400) karena "2" berarti hal yang berbeda di tiap basis.
+
+---
+
+## Indeks Inovasi Perangkat Daerah (IIPD)
+
+IIPD mengadaptasi juknis IID Kemendagri dengan sedikit penyesuaian, dan dihitung **per
+Perangkat Daerah/Unit Pelaksana** (nilainya tidak dijumlahkan menjadi angka kabupaten):
+
+    IIPD = Skor SPD x 25,2% + Skor SIPD x 74,8%                          (skala 0-100)
+    Skor SPD  = jumlah nilai 6 indikator (skor 0-4) / 24 x 100
+    Skor SIPD = (jumlah skor 20 indikator seluruh inovasi / MAX(2, n) + Skor Jumlah Inovasi) / 187 x 100
+    Skor Jumlah Inovasi = MIN(n, 10) x 7,6                                (maksimum 76)
+
+`n` = jumlah inovasi **tahap Penerapan** milik OPD itu. Selisih dengan IID:
+
+| Hal | IID kabupaten | IIPD per OPD |
+|---|---|---|
+| 20 indikator | SID | **sama persis** (SIPD) |
+| Inovasi yang dinilai | tahap Penerapan | tahap Penerapan |
+| Pembagi rata-rata | MAX(12/14, n) | **MAX(2, n)** |
+| Skor Jumlah Inovasi | MIN(n, 200) x 0,38 | **MIN(n, 10) x 7,6** (maks 76) |
+| Syarat 6 urusan pelayanan dasar | ada | **tidak ada** |
+| SPD | 15 indikator, tingkat kabupaten (mandatori 10) | **6 indikator per OPD**, skor 0-4, tanpa mandatori |
+| Kategori | Sangat Inovatif, Inovatif, Kurang Inovatif, Tidak Dapat Dinilai | **Belum Berkembang, Kurang Inovatif, Cukup Inovatif, Inovatif, Sangat Inovatif** (batas 20 / 40 / 60 / 80) |
+| Syarat 300 kata rancang bangun, indikator SIPD mandatori | ada | **tetap ada** |
+| Syarat umur inovasi (penerapan 2025-2026) | ada | **tidak ada** |
+
+IIPD juga ditampilkan dalam dua versi. **Klaim** memakai semua inovasi Penerapan dengan
+parameter pilihan OPD; **terverifikasi** hanya inovasi Penerapan yang lolos syarat kelayakan
+(300 kata dan mandatori terisi; **tanpa syarat umur**) dengan nilai yang sudah dibenarkan verifikator.
+Inovasi yang tidak layak IGA karena umur tetap dihitung IIPD selama memenuhi syarat itu.
+Nilai SPD sama untuk keduanya karena SPD tidak melalui alur verifikasi.
+
+Dua "SPD" yang berbeda di kode: **SPD** (Satuan Pemerintah Daerah, 15 indikator IID) dan **SPO**
+(Satuan Perangkat Daerah, 6 indikator IIPD; juknis IIPD ikut menyebutnya SPD).
+
+### Siapa melihat apa
+
+| Akun | Beranda | Halaman SPD |
+|---|---|---|
+| Admin / verifikator | Skor **IID Kabupaten Rote Ndao** | "SPD Daerah (15)" seperti semula |
+| Operator | Nilai **IIPD OPD-nya** | tidak ada |
+| Operator **admin OPD** (`is_admin_opd`) | Nilai IIPD OPD-nya | "SPD OPD (6)": mengisi SPO OPD-nya sendiri |
+
+Seluruh ASN bisa masuk ke SANDO lewat SSO Esa Office dan otomatis menjadi operator OPD-nya, jadi
+mengisi SPO tidak boleh terbuka bagi semua orang. Hak itu diberikan dengan kolom `is_admin_opd`,
+yang **tidak pernah datang dari Esa Office**: verifikator menunjuknya di Kelola Akun (atau di Django
+Admin). Server menolak (403) semua endpoint `/api/spo` untuk akun lain, dan OPD yang dinilai selalu
+OPD akun itu sendiri (tidak pernah dikirim klien). Saat ASN dimutasi ke OPD lain lewat Esa Office,
+hak admin OPD-nya **dicabut otomatis** dan harus ditunjuk ulang.
+
+Rekap OPD memuat kolom IIPD, kategori, dan skor SPD tiap OPD.
 
 ---
 
@@ -169,18 +227,22 @@ sebagai berkas statis di depan Gunicorn.
 ```bash
 cd backend
 export ALLOWED_HOSTS=localhost,127.0.0.1,testserver
-python uji_skor.py        # 32 pemeriksaan katalog dan rumus
-python uji_alur.py        # 85 pemeriksaan alur kerja
-python uji_kontrak.py     # 42 pemeriksaan kontrak API terhadap antarmuka
+python uji_skor.py        # 89 pemeriksaan katalog dan rumus (IID dan IIPD)
+python uji_alur.py        # 180 pemeriksaan alur kerja
+python uji_kontrak.py     # 72 pemeriksaan kontrak API terhadap antarmuka
 python uji_rekap_docx.py   # 43 pemeriksaan rekap Word (.docx)
 python uji_esa_office.py   # SSO Esa Office (OpenID Connect) terhadap Esa Office tiruan
 ```
 
-`uji_skor.py` membuktikan ulang angka resmi pedoman dari bobot yang dimasukkan.
+`uji_skor.py` membuktikan ulang angka resmi pedoman dari bobot yang dimasukkan (IID: 63 / 111 /
+76 / 250; IIPD: 24 / 187, pembagi MAX(2, n), lima kategori).
 `uji_alur.py` menguji isolasi antar OPD, penguncian saat menunggu verifikasi,
 pemeriksaan kelayakan, aturan 6 dari 6 urusan, pembagi MAX(14, n), selisih klaim
-versus terverifikasi, ekspor CSV, dan alur Kelola Akun OPD (verifikator membuat,
-menonaktifkan/mengaktifkan, dan mereset sandi akun operator).
+versus terverifikasi, ekspor CSV, alur Kelola Akun OPD (verifikator membuat,
+menonaktifkan/mengaktifkan, mereset sandi, dan menunjuk admin OPD), SPO yang hanya
+terbuka bagi admin OPD, serta skenario IIPD dengan hitungan tangan (pembagi MAX(2, n),
+tahap Penerapan, batas 10 inovasi, syarat 300 kata/mandatori tetap berlaku, syarat umur
+inovasi tidak berlaku di IIPD tetapi tetap di IID).
 `uji_kontrak.py` memastikan setiap kolom yang dibaca berkas `.jsx` benar-benar
 ada di respons API — inilah yang biasanya jebol saat backend diubah tetapi
 frontend belum menyusul.
@@ -204,12 +266,13 @@ yang sudah di-migrate dan di-seed.
 
 | Halaman | Siapa | Isi |
 |---|---|---|
-| Beranda | semua | Proyeksi indeks, batang komposisi 250 poin, dua aturan penentu |
+| Beranda | semua | Admin/verifikator: skor IID kabupaten (batang komposisi 250 poin, dua aturan penentu). Operator: nilai IIPD OPD-nya dan rinciannya |
 | Daftar inovasi | semua | Operator hanya melihat OPD sendiri |
 | Antrean verifikasi | verifikator | Inovasi berstatus menunggu, dengan lencana jumlah |
-| Indikator daerah | verifikator | 20 baris SPD, dikelompokkan per variabel |
-| Rekap OPD | verifikator | Rata skor per OPD dan daftar yang belum melapor |
-| Kelola Akun | verifikator | Buat, nonaktifkan/aktifkan, dan reset sandi akun operator OPD (membuat akun dan reset sandi ditolak bila `ESA_OFFICE_LOGIN_LOKAL=0`) |
+| Indikator daerah (SPD Daerah, 15) | verifikator | 20 baris SPD, dikelompokkan per variabel |
+| SPD OPD (6) | operator `is_admin_opd` | 6 indikator ekosistem, skor 0-4, untuk OPD akun itu sendiri |
+| Rekap OPD | verifikator | Rata skor, nilai IIPD (klaim dan terverifikasi), skor SPD, dan kategori IIPD tiap OPD, diurutkan dari IIPD tertinggi |
+| Kelola Akun | verifikator | Buat, nonaktifkan/aktifkan, reset sandi, dan tunjuk/cabut **admin OPD** akun operator (membuat akun dan reset sandi ditolak bila `ESA_OFFICE_LOGIN_LOKAL=0`; menunjuk admin OPD tetap bisa) |
 
 ---
 
@@ -231,7 +294,8 @@ dan bukan tugas rutin.
 
 | Peran | Bisa apa |
 |---|---|
-| Operator OPD | Hanya inovasi OPD-nya sendiri. Tidak bisa memverifikasi. |
+| Operator OPD | Hanya inovasi OPD-nya sendiri dan nilai IIPD OPD-nya. Tidak bisa memverifikasi. |
+| Operator OPD + `is_admin_opd` | Semua hak operator, plus mengisi Satuan Perangkat Daerah (SPO) OPD-nya. |
 | Verifikator | Melihat semua OPD, memverifikasi, mengekspor, kelola akun operator. |
 | Administrator | Semua di atas, plus Django admin. |
 
@@ -436,7 +500,9 @@ Esa Office adalah sumber kebenaran tempat tugas; SANDO hanya menyesuaikan akses 
   akun dipindah ke OPD hasil pemetaan yang baru dan perpindahan itu dicatat di log
   aktivitas (“pindah OPD via Esa Office”, `LAMA -> BARU`). Setelahnya operator hanya
   melihat data OPD baru. Inovasi dan berkas lama tetap milik OPD lama, karena data SANDO
-  menempel pada OPD, bukan pada orangnya.
+  menempel pada OPD, bukan pada orangnya. Hak **admin OPD** (`is_admin_opd`) ikut dicabut
+  otomatis saat OPD berganti, supaya ASN yang dimutasi tidak langsung menjadi admin OPD
+  barunya; verifikator harus menunjuknya lagi.
 - **Perangkat daerah baru yang belum dikenal SANDO = login ditolak**
   (`opd_tidak_dikenal`), bukan dibiarkan di OPD lama: operator yang sudah pindah tidak
   boleh terus melihat data OPD asalnya. Admin memasangkan OPD barunya (isi `esa_id` di
@@ -497,8 +563,15 @@ isi alamat tidak pernah ditampilkan. Alasan rinci ada di log server (logger
 
 ## Sebelum dipakai sungguhan
 
+**Migrasi 0011-0012 (IIPD)** tidak menghapus data. SID dinomori ulang 16-35 menjadi 1-20, 6 indikator SPO
+dibuat tiap periode (kosong sampai admin OPD mengisinya), tabel nilai/berkas SPO dan kolom
+`is_admin_opd` ditambahkan. Semua akun operator yang ada mulai sebagai **bukan** admin OPD:
+tunjuk admin OPD tiap OPD lewat Kelola Akun agar halaman "SPD OPD (6)" muncul. Migrasi bisa
+dibalik (`migrate inovasi 0010`), tetapi cadangkan basis data tetap disarankan.
+
 **Katalog indikator** diambil dari Lampiran II Surat Kepala BSKDN Nomor
-400.10.11/1887/BSKDN tanggal 29 April 2026, tersimpan di `inovasi/iga.py`.
+400.10.11/1887/BSKDN tanggal 29 April 2026, tersimpan di `inovasi/iga.py`. Enam indikator SPO
+dan angka IIPD berasal dari juknis IIPD Rote Ndao 2026.
 `uji_skor.py` memverifikasinya terhadap angka yang disebut pedoman sendiri
 (63 / 111 / 76 / 250 dan proporsi 25,20% / 44,40% / 30,40%). Jalankan uji itu
 setiap kali katalog disunting.

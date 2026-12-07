@@ -371,11 +371,18 @@ def uji_aturan_akun():
     # Perpindahan perangkat daerah: operator mengikuti Esa Office dan tercatat.
     _, token, _ = masuk_penuh(SUB_BUDI)
     cek("operator baru masuk ke OPD A", profil(Client(), token)["opd"]["kode"] == "UJIESA-A")
+    cek("akun baru dari Esa Office bukan admin OPD (SANDO yang menunjuk)", akun(SUB_BUDI).is_admin_opd is False)
+    User.objects.filter(id=akun(SUB_BUDI).id).update(is_admin_opd=True)   # verifikator menunjuknya admin OPD A
+    cek("admin OPD A tetap admin selama masih di OPD yang sama",
+        (masuk_penuh(SUB_BUDI), akun(SUB_BUDI).is_admin_opd)[1] is True)
     idp.pengguna[SUB_BUDI]["perangkat_daerah"] = dict(PD_B)
     _, token, _ = masuk_penuh(SUB_BUDI)
     u = akun(SUB_BUDI)
     cek("operator pindah OPD mengikuti Esa Office", token is not None and u.opd.kode == "UJIESA-B")
     cek("perpindahan tercatat di log aktivitas", LogAktivitas.objects.filter(pengguna=u, aksi="pindah OPD via Esa Office").exists())
+    cek("hak admin OPD dicabut saat dimutasi ke OPD lain (tidak terbawa)", u.is_admin_opd is False)
+    cek("pencabutan hak admin OPD tercatat di log",
+        LogAktivitas.objects.filter(pengguna=u, aksi="pindah OPD via Esa Office", ringkasan__contains="dicabut").exists())
     cek("peran tidak pernah datang dari Esa Office", u.peran == "operator" and not u.is_staff and not u.is_superuser)
 
     # Perangkat daerah yang tak dikenal.

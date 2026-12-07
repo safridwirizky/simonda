@@ -6,6 +6,7 @@ import {
   KLASIFIKASI_KEMATANGAN,
   INDIKATOR_PERLU_DOKUMEN,
   ekstensiSidDiizinkan,
+  NOMOR_KEMANFAATAN,
   acceptBerkas,
 } from '../api';
 import {
@@ -501,8 +502,8 @@ export const InovasiDetailView: React.FC<InovasiDetailViewProps> = ({
               </button>
             </div>
 
-            {/* Basis Ukur (khusus indikator 33: Kemanfaatan Inovasi, 6 basis a-f) */}
-            {selectedIndikator.nomor === 33 && (
+            {/* Basis Ukur (khusus indikator 18: Kemanfaatan Inovasi, 6 basis a-f; nomor 33 di Lampiran II IID) */}
+            {selectedIndikator.nomor === NOMOR_KEMANFAATAN && (
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-slate-700">
                   Basis Ukur Kemanfaatan (wajib pilih salah satu):
@@ -529,11 +530,17 @@ export const InovasiDetailView: React.FC<InovasiDetailViewProps> = ({
 
             {/* Parameter Selection Cards */}
             <div className="space-y-2">
+              {selectedIndikator.panduan && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+                  <span className="block font-bold text-slate-700 mb-0.5">Bukti dukung yang diminta:</span>
+                  {selectedIndikator.panduan}
+                </div>
+              )}
               <label className="block text-xs font-bold text-slate-700">Pilih Parameter Penilaian (0 - 3):</label>
 
               {(() => {
                 const [p1, p2, p3] =
-                  selectedIndikator.nomor === 33
+                  selectedIndikator.nomor === NOMOR_KEMANFAATAN
                     ? PARAMETER_KEMANFAATAN[editBasisUkur || 'a']
                     : [selectedIndikator.parameter_1, selectedIndikator.parameter_2, selectedIndikator.parameter_3];
                 return [

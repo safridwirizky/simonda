@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { RekapOPD, InovasiRingkas } from '../types';
 import { Search, ChevronRight } from 'lucide-react';
+import { KATEGORI_IIPD } from '../api';
 
 interface RekapOPDViewProps {
   rekapList: RekapOPD[];
@@ -31,7 +32,7 @@ export const RekapOPDView: React.FC<RekapOPDViewProps> = ({ rekapList, inovasiLi
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Rekapitulasi Inovasi Per OPD</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Evaluasi keikutsertaan dan tingkat pemenuhan indikator kematangan inovasi tiap Perangkat Daerah Rote Ndao.
+            Evaluasi keikutsertaan dan tingkat pemenuhan indikator kematangan inovasi tiap Perangkat Daerah Rote Ndao, beserta nilai IIPD dan kategorinya (diurutkan dari IIPD terverifikasi tertinggi).
           </p>
         </div>
 
@@ -58,6 +59,9 @@ export const RekapOPDView: React.FC<RekapOPDViewProps> = ({ rekapList, inovasiLi
                 <th className="py-3.5 px-4 text-center">Terverifikasi</th>
                 <th className="py-3.5 px-4 text-center">Layak IGA</th>
                 <th className="py-3.5 px-4 text-right">Rata Kematangan (SID)</th>
+                <th className="py-3.5 px-4 text-right">Skor SPD OPD</th>
+                <th className="py-3.5 px-4 text-right">IIPD Terverifikasi</th>
+                <th className="py-3.5 px-4 text-center">Kategori IIPD</th>
                 <th className="py-3.5 px-4 text-center">Aksi</th>
               </tr>
             </thead>
@@ -83,6 +87,20 @@ export const RekapOPDView: React.FC<RekapOPDViewProps> = ({ rekapList, inovasiLi
                   </td>
                   <td className="py-3.5 px-4 text-right font-extrabold text-slate-900 text-sm">
                     {row.rata_skor_terverifikasi.toFixed(2)}
+                  </td>
+                  <td className="py-3.5 px-4 text-right text-slate-700">{row.skor_spd.toFixed(2)}</td>
+                  <td className="py-3.5 px-4 text-right">
+                    <div className="font-extrabold text-slate-900 text-sm">{row.iipd_terverifikasi.toFixed(2)}</div>
+                    <div className="text-[10px] text-slate-400 font-normal">
+                      klaim {row.iipd_klaim.toFixed(2)} &middot; {row.jumlah_penerapan} Penerapan
+                    </div>
+                  </td>
+                  <td className="py-3.5 px-4 text-center">
+                    <span
+                      className={`inline-block px-2.5 py-0.5 rounded-full font-bold whitespace-nowrap ${KATEGORI_IIPD[row.kategori].badge}`}
+                    >
+                      {row.kategori}
+                    </span>
                   </td>
                   <td className="py-3.5 px-4 text-center">
                     <button

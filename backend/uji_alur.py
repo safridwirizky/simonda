@@ -13,7 +13,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile  # noqa: E402
 from django.test import Client  # noqa: E402
 
 from inovasi import iga  # noqa: E402
-from inovasi.models import OPD, Indikator, Inovasi, NilaiSPD, Periode, User  # noqa: E402
+from inovasi.models import OPD, Indikator, Inovasi, LogAktivitas, NilaiSPD, NilaiSPO, Periode, User  # noqa: E402
 
 c = Client()
 lolos = gagal = 0
@@ -36,9 +36,9 @@ def kepala(t):
 
 def berkas_uji(ind, awalan="sid"):
     """Berkas contoh dengan ekstensi sesuai aturan per indikator (lihat
-    iga.ekstensi_sid_diizinkan) -- indikator 35 (Video inovasi daerah) hanya
+    iga.ekstensi_sid_diizinkan) -- indikator 20 (Video inovasi daerah) hanya
     menerima video, jadi tidak bisa dipakai bersama .pdf seperti indikator lain."""
-    if ind.nomor == 35:
+    if ind.nomor == 20:
         return SimpleUploadedFile(f"{awalan}-{ind.id}.mp4", b"isi video uji", content_type="video/mp4")
     return SimpleUploadedFile(f"{awalan}-{ind.id}.pdf", b"isi SID uji", content_type="application/pdf")
 
@@ -60,11 +60,26 @@ User.objects.create_user("uji_dinkes", password=SANDI, peran=User.OPERATOR, opd=
 User.objects.create_user("uji_distan", password=SANDI, peran=User.OPERATOR, opd=distan)
 User.objects.create_user("uji_verif", password=SANDI, peran=User.VERIFIKATOR, opd=bappe)
 t_op, t_op2, t_vr = masuk("uji_dinkes"), masuk("uji_distan"), masuk("uji_verif")
+# Admin OPD (is_admin_opd) boleh mengisi Satuan Perangkat Daerah (SPO) OPD-nya sendiri.
+opd3 = OPD.objects.exclude(kode__in=["DINKES", "DISTANPANGAN", "BAPPERIDA"]).order_by("kode").first()
+User.objects.create_user("uji_admdinkes", password=SANDI, peran=User.OPERATOR, opd=dinkes, is_admin_opd=True)
+User.objects.create_user("uji_admdistan", password=SANDI, peran=User.OPERATOR, opd=distan, is_admin_opd=True)
+User.objects.create_user("uji_op3", password=SANDI, peran=User.OPERATOR, opd=opd3)
+User.objects.create_user("uji_adm3", password=SANDI, peran=User.OPERATOR, opd=opd3, is_admin_opd=True)
+t_ad, t_ad2 = masuk("uji_admdinkes"), masuk("uji_admdistan")
+t_op3, t_ad3 = masuk("uji_op3"), masuk("uji_adm3")
 print(f"  periode {periode.tahun}, pembagi minimal {periode.pembagi_minimal}, "
       f"minimal {periode.min_urusan_yandas} urusan yandas")
 
 sid = list(Indikator.objects.filter(periode=periode, aspek="sid").order_by("nomor"))
 spd = list(Indikator.objects.filter(periode=periode, aspek="spd").order_by("nomor", "sub"))
+spo = list(Indikator.objects.filter(periode=periode, aspek="spo").order_by("nomor", "sub"))
+# Bersihkan sisa nilai SPO uji lain pada OPD yang dipakai tes ini.
+for n in NilaiSPO.objects.filter(periode=periode, opd__in=[dinkes, distan, opd3]):
+    for b in n.daftar_berkas.all():
+        b.berkas.delete(save=False)
+        b.delete()
+    n.delete()
 
 # Bersihkan sisa unggahan uji dari run sebelumnya supaya setiap run mulai dari
 # nol. PERINGATAN: skrip ini menghapus SELURUH baris NilaiSPD periode aktif
@@ -78,7 +93,9 @@ for n in NilaiSPD.objects.filter(periode=periode):
     n.save()
 
 print("\n== Katalog tersedia lewat API ==")
-cek("40 baris indikator", len(c.get("/api/indikator", **kepala(t_op)).json()) == 40)
+cek("46 baris indikator (20 SPD + 6 SPO + 20 SID)", len(c.get("/api/indikator", **kepala(t_op)).json()) == 46)
+cek("SID bernomor 1-20, SPD 1-15, SPO 1-6", [i.nomor for i in sid] == list(range(1, 21))
+    and sorted({i.nomor for i in spd}) == list(range(1, 16)) and [i.nomor for i in spo] == list(range(1, 7)))
 cek("20 baris SPD", len(c.get("/api/spd", **kepala(t_vr)).json()) == 20)
 cek("operator tidak boleh isi SPD",
     c.put(f"/api/spd/{spd[0].id}", {"pilihan": 3}, content_type="application/json",
@@ -155,6 +172,64 @@ for ind in spd:
 total_spd = sum(float(x["skor"]) for x in c.get("/api/spd", **kepala(t_vr)).json())
 cek("skor SPD semua parameter 2 = 42 setelah seluruh berkas diunggah", total_spd == 42.0, total_spd)
 
+print("\n== Satuan Perangkat Daerah (SPO, IIPD): hanya admin OPD ==")
+def spo_put(token, indikator, isi):
+    return c.put(f"/api/spo/{indikator.id}", isi, content_type="application/json", **kepala(token))
+
+cek("operator biasa tidak boleh membuka SPO", c.get("/api/spo", **kepala(t_op)).status_code == 403)
+cek("verifikator tidak membuka SPO OPD lewat halaman admin OPD", c.get("/api/spo", **kepala(t_vr)).status_code == 403)
+cek("operator biasa tidak boleh mengisi SPO", spo_put(t_op, spo[0], {"pilihan": 2}).status_code == 403)
+cek("operator biasa tidak boleh unggah berkas SPO",
+    c.post(f"/api/spo/{spo[0].id}/berkas", {"berkas": SimpleUploadedFile("x.pdf", b"isi", content_type="application/pdf")},
+           **kepala(t_op)).status_code == 403)
+# Peran verifikator tidak cukup, dan is_admin_opd pada akun non-operator tidak menjadi jalan pintas.
+User.objects.filter(username="uji_verif").update(is_admin_opd=True)
+cek("verifikator dengan is_admin_opd=True tetap ditolak (harus operator)", c.get("/api/spo", **kepala(t_vr)).status_code == 403)
+User.objects.filter(username="uji_verif").update(is_admin_opd=False)
+
+baris_spo = c.get("/api/spo", **kepala(t_ad)).json()
+cek("admin OPD melihat 6 baris SPO", len(baris_spo) == 6, len(baris_spo))
+cek("tiap baris SPO punya 4 uraian skor dan bukti dukung", all(x["parameter_4"] and x["panduan"] for x in baris_spo))
+cek("skor maksimum tiap baris SPO 4 (bobot 1 x 4)", all(float(x["skor_maks"]) == 4.0 for x in baris_spo))
+cek("SPO tidak membawa penanda mandatori", all("wajib" not in x for x in baris_spo))
+cek("profil admin OPD: is_admin_opd dan bisa_kelola_spo",
+    c.get("/api/auth/saya", **kepala(t_ad)).json()["is_admin_opd"] is True and c.get("/api/auth/saya", **kepala(t_ad)).json()["bisa_kelola_spo"] is True)
+cek("profil operator biasa: tidak bisa_kelola_spo",
+    c.get("/api/auth/saya", **kepala(t_op)).json()["bisa_kelola_spo"] is False)
+cek("SPO menolak skor 5", spo_put(t_ad, spo[0], {"pilihan": 5}).status_code == 400)
+cek("SPO menerima skor 4 (batas atas)", spo_put(t_ad, spo[0], {"pilihan": 4}).status_code == 200)
+for ind in spo:
+    spo_put(t_ad, ind, {"pilihan": 2, "keterangan": "dokumen terlampir"})
+cek("skor SPO nol selama belum ada bukti dukung",
+    sum(float(x["skor"]) for x in c.get("/api/spo", **kepala(t_ad)).json()) == 0.0)
+spo_put(t_ad, spo[2], {"pilihan": 2, "tautan": "https://drive.google.com/uji-spo"})
+b_tautan = next(x for x in c.get("/api/spo", **kepala(t_ad)).json() if x["indikator_id"] == spo[2].id)
+cek("skor SPO terhitung lewat tautan saja", float(b_tautan["skor"]) == 2.0, b_tautan["skor"])
+
+r = c.post(f"/api/spo/{spo[1].id}/berkas", {"berkas": SimpleUploadedFile("bukan.png", b"x", content_type="image/png")}, **kepala(t_ad))
+cek("SPO hanya menerima PDF", r.status_code == 415, r.content[:200])
+r = c.post(f"/api/spo/{spo[1].id}/berkas", {"berkas": SimpleUploadedFile("spo-1.pdf", b"isi SPO uji", content_type="application/pdf")}, **kepala(t_ad))
+cek("admin OPD berhasil unggah berkas SPO", r.status_code == 200, r.content[:200])
+c.post(f"/api/spo/{spo[1].id}/berkas", {"berkas": SimpleUploadedFile("spo-1b.pdf", b"isi SPO uji 2", content_type="application/pdf")}, **kepala(t_ad))
+b2 = next(x for x in c.get("/api/spo", **kepala(t_ad)).json() if x["indikator_id"] == spo[1].id)
+cek("dua berkas SPO tersimpan sekaligus (tidak menimpa)", len(b2["berkas"]) == 2, b2["berkas"])
+cek("skor SPO terhitung begitu berkas ada", float(b2["skor"]) == 2.0)
+cek("operator biasa tidak boleh hapus berkas SPO",
+    c.delete(f"/api/spo/{spo[1].id}/berkas/{b2['berkas'][0]['id']}", **kepala(t_op)).status_code == 403)
+cek("admin OPD lain tidak bisa menghapus berkas SPO OPD ini (OPD diambil dari akun, bukan dari klien)",
+    c.delete(f"/api/spo/{spo[1].id}/berkas/{b2['berkas'][0]['id']}", **kepala(t_ad2)).status_code == 404)
+cek("admin OPD berhasil hapus berkas SPO-nya sendiri",
+    c.delete(f"/api/spo/{spo[1].id}/berkas/{b2['berkas'][0]['id']}", **kepala(t_ad)).status_code == 200)
+for ind in spo:
+    spo_put(t_ad, ind, {"pilihan": 2, "keterangan": "dokumen terlampir", "tautan": ""})
+    c.post(f"/api/spo/{ind.id}/berkas", {"berkas": SimpleUploadedFile(f"spo-{ind.id}.pdf", b"isi SPO uji", content_type="application/pdf")}, **kepala(t_ad))
+total_spo = sum(float(x["skor"]) for x in c.get("/api/spo", **kepala(t_ad)).json())
+cek("SPO DINKES: 6 indikator x skor 2 = 12 setelah semua berkas diunggah", total_spo == 12.0, total_spo)
+cek("nilai SPO terpisah per OPD: admin OPD DISTAN melihat SPO kosong",
+    all(x["pilihan"] == 0 for x in c.get("/api/spo", **kepala(t_ad2)).json()))
+cek("nilai SPO tidak bercampur dengan SPD kabupaten (SPD tetap 20 baris, tanpa SPO)",
+    len(c.get("/api/spd", **kepala(t_vr)).json()) == 20)
+
 print("\n== Membuat inovasi ==")
 r = c.post("/api/inovasi", {
     "nama": "SIPADU \u2014 Pendaftaran Pasien Daring", "tahapan": "penerapan",
@@ -198,10 +273,13 @@ print("\n== Mengisi parameter indikator SID ==")
 cek("pilihan di luar 0-3 ditolak",
     c.put(f"/api/inovasi/{inv_id}/nilai/{sid[0].id}", {"pilihan": 5},
           content_type="application/json", **kepala(t_op)).status_code == 400)
+cek("skor 4 hanya untuk SPO: SID menolak pilihan 4",
+    c.put(f"/api/inovasi/{inv_id}/nilai/{sid[0].id}", {"pilihan": 4},
+          content_type="application/json", **kepala(t_op)).status_code == 400)
 
 for ind in sid:
     isi = {"pilihan": 3, "catatan": "SK terlampir"}
-    if ind.nomor == 33:
+    if ind.nomor == iga.NOMOR_KEMANFAATAN:
         isi["basis_ukur"] = "a"
     c.put(f"/api/inovasi/{inv_id}/nilai/{ind.id}", isi,
           content_type="application/json", **kepala(t_op))
@@ -230,13 +308,13 @@ for ind in sid:
 d = c.get(f"/api/inovasi/{inv_id}", **kepala(t_op)).json()
 cek("skor SID sempurna 111 setelah seluruh berkas diunggah", float(d["skor_klaim"]) == 111.0, d["skor_klaim"])
 
-video = next(x for x in d["bukti"] if x["nomor"] == 35)
-cek("indikator 35 Video berbobot 4", float(video["bobot"]) == 4.0, video["bobot"])
+video = next(x for x in d["bukti"] if x["nomor"] == 20)
+cek("indikator 20 Video berbobot 4", float(video["bobot"]) == 4.0, video["bobot"])
 cek("skor maksimum video 12", float(video["skor_maks"]) == 12.0)
 
-print("\n== Indikator 33 Kemanfaatan Inovasi: 6 basis ukur alternatif (a-f) ==")
-ind33 = next(i for i in sid if i.nomor == 33)
-cek("indikator 33 wajib pilih basis ukur sebelum menentukan parameter",
+print("\n== Indikator 18 Kemanfaatan Inovasi: 6 basis ukur alternatif (a-f) ==")
+ind33 = next(i for i in sid if i.nomor == iga.NOMOR_KEMANFAATAN)
+cek("indikator 18 wajib pilih basis ukur sebelum menentukan parameter",
     c.put(f"/api/inovasi/{inv_id}/nilai/{ind33.id}", {"pilihan": 1},
           content_type="application/json", **kepala(t_op)).status_code == 400)
 cek("basis ukur tidak dikenal ditolak",
@@ -262,9 +340,9 @@ cek("basis lama (c) tidak lagi muncul setelah ganti basis",
     "Efisiensi belanja" not in baris33e["parameter_1"], baris33e["parameter_1"])
 
 d33 = next(x for x in c.get(f"/api/inovasi/{inv_id}", **kepala(t_op)).json()["bukti"]
-          if x["nomor"] == 33)
+          if x["nomor"] == iga.NOMOR_KEMANFAATAN)
 cek("basis_ukur tersimpan dan terbaca ulang dari GET detail", d33["basis_ukur"] == "e", d33["basis_ukur"])
-cek("skor indikator 33 tetap bobot x pilihan terlepas dari basis (2 x 3 = 6)",
+cek("skor indikator 18 tetap bobot x pilihan terlepas dari basis (2 x 3 = 6)",
     float(d33["skor"]) == 6.0, d33["skor"])
 
 # kembalikan ke basis "a" default (dipakai loop pengisian sebelumnya) supaya
@@ -307,9 +385,9 @@ cek("skor tetap terhitung karena masih ada berkas lain",
     float(bukti_sid0_setelah["skor"]) == float(bukti_sid0_setelah["bobot"]) * 3, bukti_sid0_setelah["skor"])
 
 print("\n== Ekstensi berkas dibatasi per indikator ==")
-ind_biasa = sid[0]          # nomor 16 -- default, hanya PDF
-ind_gambar = next(i for i in sid if i.nomor == 25)   # PDF + gambar
-ind_video = next(i for i in sid if i.nomor == 35)    # video saja
+ind_biasa = sid[0]          # nomor 1 -- default, hanya PDF
+ind_gambar = next(i for i in sid if i.nomor == 10)   # PDF + gambar
+ind_video = next(i for i in sid if i.nomor == 20)    # video saja
 
 r = c.post(f"/api/inovasi/{inv_id}/nilai/{ind_biasa.id}/berkas",
            {"berkas": SimpleUploadedFile("bukan-pdf.jpg", b"isi", content_type="image/jpeg")},
@@ -319,24 +397,24 @@ cek("indikator biasa menolak gambar, cuma terima PDF", r.status_code == 415, r.c
 r = c.post(f"/api/inovasi/{inv_id}/nilai/{ind_gambar.id}/berkas",
            {"berkas": SimpleUploadedFile("foto-sosialisasi.jpg", b"isi", content_type="image/jpeg")},
            **kepala(t_op))
-cek("indikator 25 (Sosialisasi) menerima JPG", r.status_code == 200, r.content[:200])
+cek("indikator 10 (Sosialisasi) menerima JPG", r.status_code == 200, r.content[:200])
 r = c.post(f"/api/inovasi/{inv_id}/nilai/{ind_gambar.id}/berkas",
            {"berkas": SimpleUploadedFile("dokumen.pdf", b"isi", content_type="application/pdf")},
            **kepala(t_op))
-cek("indikator 25 tetap menerima PDF juga", r.status_code == 200, r.content[:200])
+cek("indikator 10 tetap menerima PDF juga", r.status_code == 200, r.content[:200])
 r = c.post(f"/api/inovasi/{inv_id}/nilai/{ind_gambar.id}/berkas",
            {"berkas": SimpleUploadedFile("video.mp4", b"isi", content_type="video/mp4")},
            **kepala(t_op))
-cek("indikator 25 menolak video", r.status_code == 415, r.content[:200])
+cek("indikator 10 menolak video", r.status_code == 415, r.content[:200])
 
 r = c.post(f"/api/inovasi/{inv_id}/nilai/{ind_video.id}/berkas",
            {"berkas": SimpleUploadedFile("bukan-video.pdf", b"isi", content_type="application/pdf")},
            **kepala(t_op))
-cek("indikator 35 (Video) menolak PDF", r.status_code == 415, r.content[:200])
+cek("indikator 20 (Video) menolak PDF", r.status_code == 415, r.content[:200])
 r = c.post(f"/api/inovasi/{inv_id}/nilai/{ind_video.id}/berkas",
            {"berkas": SimpleUploadedFile("dokumentasi.mov", b"isi", content_type="video/quicktime")},
            **kepala(t_op))
-cek("indikator 35 menerima format video lain (.mov)", r.status_code == 200, r.content[:200])
+cek("indikator 20 menerima format video lain (.mov)", r.status_code == 200, r.content[:200])
 
 r = c.post(f"/api/spd/{spd[0].id}/berkas",
            {"berkas": SimpleUploadedFile("bukan-pdf.png", b"isi", content_type="image/png")},
@@ -453,7 +531,7 @@ def buat_lengkap(nama, urusan, token):
     iid = r.json()["id"]
     for ind in sid:
         isi = {"pilihan": 3}
-        if ind.nomor == 33:
+        if ind.nomor == iga.NOMOR_KEMANFAATAN:
             isi["basis_ukur"] = "a"
         c.put(f"/api/inovasi/{iid}/nilai/{ind.id}", isi,
               content_type="application/json", **kepala(token))
@@ -502,6 +580,127 @@ cek("proyeksi klaim lebih tinggi dari terverifikasi",
     float(ring["proyeksi_klaim"]["indeks"]) > float(ring["proyeksi_terverifikasi"]["indeks"]))
 print(f"       klaim OPD      : {ring['proyeksi_klaim']['indeks']}")
 print(f"       terverifikasi  : {ring['proyeksi_terverifikasi']['indeks']}")
+
+print("\n== IIPD per OPD: dasbor operator, MAX(2, n), tahap Penerapan ==")
+# OPD ketiga yang belum dipakai tes lain. Hitung tangan:
+#   SPO 6 x skor 4 = 24 -> skor SPO 100 -> kontribusi 25,2
+#   IIPD = 25,2 + (jumlah skor 20 indikator / MAX(2, n) + n x 7,6) x 0,4    (74,8 / 187 = 0,4)
+def ringkas_op(token):
+    return c.get("/api/statistik/ringkasan", **kepala(token)).json()
+
+r0 = ringkas_op(t_op3)
+cek("operator OPD baru: dasbor IIPD, bukan IID", r0["proyeksi_terverifikasi"] is None and r0["iipd_terverifikasi"] is not None
+    and r0["opd"]["kode"] == opd3.kode, r0["opd"])
+p0 = r0["iipd_terverifikasi"]
+cek("tanpa SPO dan tanpa inovasi: IIPD 0,00 Belum Berkembang", float(p0["indeks"]) == 0.0 and p0["kategori"] == "Belum Berkembang")
+cek("tanpa inovasi: pembagi 2 dan 2 kursi kosong", p0["pembagi"] == 2 and p0["kursi_kosong"] == 2 and p0["jumlah_inovasi"] == 0)
+cek("respons IIPD tidak membawa bidang IID", all(k not in p0 for k in ("yandas_terpenuhi", "skor_total", "mode")), sorted(p0))
+
+for ind in spo:
+    c.put(f"/api/spo/{ind.id}", {"pilihan": 4, "tautan": "https://drive.google.com/uji-spo3"},
+          content_type="application/json", **kepala(t_ad3))
+p1 = ringkas_op(t_op3)["iipd_terverifikasi"]
+cek("SPO 24 dari 24: skor SPO 100,00 dan IIPD 25,20 (kontribusi SPO)", float(p1["skor_spd_mentah"]) == 24.0
+    and float(p1["skor_spd"]) == 100.0 and float(p1["indeks"]) == 25.2, (p1["skor_spd_mentah"], p1["skor_spd"], p1["indeks"]))
+cek("operator biasa (bukan admin OPD) tetap melihat skor IIPD OPD-nya",
+    ringkas_op(t_op3)["iipd_terverifikasi"]["indeks"] == p1["indeks"])
+
+i1 = buat_lengkap("IIPD inovasi satu", "Sosial", t_op3)
+p = ringkas_op(t_op3)["iipd_terverifikasi"]
+cek("1 inovasi Penerapan: dibagi 2 (bukan 1) -> rata 55,50", p["jumlah_inovasi"] == 1 and p["pembagi"] == 2
+    and float(p["rata_kematangan"]) == 55.5 and p["kursi_kosong"] == 1, (p["pembagi"], p["rata_kematangan"]))
+cek("skor Jumlah Inovasi 7,6 (1 x 7,6), tanpa syarat urusan pelayanan dasar", float(p["skor_jumlah_inovasi"]) == 7.6)
+cek("IIPD 50,44 = 25,2 + (55,5 + 7,6) x 0,4 dan Cukup Inovatif", float(p["indeks"]) == 50.44 and p["kategori"] == "Cukup Inovatif",
+    (p["indeks"], p["kategori"]))
+
+buat_polos = lambda nama, tahapan: c.post("/api/inovasi", {"nama": nama, "urusan": "Sosial", "tahapan": tahapan, "tujuan": "x"},
+                                           content_type="application/json", **kepala(t_op3)).json()["id"]
+buat_polos("IIPD masih uji coba", "uji_coba")
+buat_polos("IIPD masih inisiatif", "inisiatif")
+p = ringkas_op(t_op3)["iipd_terverifikasi"]
+cek("tahap Uji Coba dan Inisiatif tidak dinilai (hanya Penerapan)", p["jumlah_inovasi"] == 1, p["jumlah_inovasi"])
+cek("total inovasi di dasbor tetap mencatat semuanya", ringkas_op(t_op3)["total_inovasi"] == 3)
+
+i2 = buat_lengkap("IIPD inovasi dua", "Sosial", t_op3)
+# Umur inovasi hanya syarat IID/IGA. Inovasi dua diterapkan 2020 (di luar jendela 2025-2026) tanpa
+# pengembangan terbaru: tidak layak IGA, tetapi tetap dihitung IIPD. Semua angka IIPD di bawah ini
+# sengaja tidak diubah -- bila syarat umur ikut menyaring IIPD, angkanya akan bergeser.
+from datetime import date
+Inovasi.objects.filter(id=i2).update(mulai_penerapan=date(2020, 3, 1), pengembangan_terbaru=None)
+d2 = c.get(f"/api/inovasi/{i2}", **kepala(t_op3)).json()
+cek("syarat umur IID: inovasi Penerapan 2020 tanpa pengembangan tidak layak IGA",
+    d2["layak"] is False and any("sebelum 2025" in m for m in d2["masalah_kelayakan"]), d2["masalah_kelayakan"])
+cek("... dan hanya umur yang menghalangi (300 kata dan mandatori terpenuhi)",
+    d2["masalah_kelayakan"] == ["Penerapan sebelum 2025. Isi waktu pengembangan terbaru, atau inovasi ini tidak memenuhi syarat."]
+    and d2["wajib_belum_terisi"] == [], d2["masalah_kelayakan"])
+cek("model: layak_iipd True walau layak (IID) False -- IIPD tidak memakai syarat umur",
+    Inovasi.objects.get(id=i2).layak_iipd is True and Inovasi.objects.get(id=i2).layak is False)
+p = ringkas_op(t_op3)["iipd_terverifikasi"]
+cek("2 inovasi Penerapan: tidak ada kursi kosong, rata 111,00", p["jumlah_inovasi"] == 2 and p["pembagi"] == 2
+    and p["kursi_kosong"] == 0 and float(p["rata_kematangan"]) == 111.0, (p["pembagi"], p["rata_kematangan"]))
+cek("IIPD 75,68 = 25,2 + (111 + 15,2) x 0,4 dan Inovatif (inovasi 2020 tetap dihitung)", float(p["indeks"]) == 75.68 and p["kategori"] == "Inovatif", (p["indeks"], p["kategori"]))
+cek("IID kabupaten tetap memberlakukan syarat umur: inovasi 2020 tidak masuk hitungan terverifikasi IID",
+    i2 not in [i["id"] for i in c.get("/api/inovasi", **kepala(t_vr)).json() if i["layak"]])
+
+# Inovasi ketiga: klaim 111, tetapi semua indikatornya ditolak verifikator -> terverifikasi 0.
+i3 = buat_lengkap("IIPD inovasi tiga", "Sosial", t_op3)
+for ind in sid:
+    c.post(f"/api/inovasi/{i3}/nilai/{ind.id}/verifikasi", {"keputusan": "ditolak", "catatan": "SK belum ditandatangani."},
+           content_type="application/json", **kepala(t_vr))
+rr = ringkas_op(t_op3)
+pk, pt = rr["iipd_klaim"], rr["iipd_terverifikasi"]
+# klaim: 333 / 3 = 111; (111 + 22,8) x 0,4 = 53,52 -> 78,72.  terverifikasi: 222 / 3 = 74; (74 + 22,8) x 0,4 = 38,72 -> 63,92
+cek("klaim 78,72 (3 inovasi x 111, pembagi 3)", float(pk["indeks"]) == 78.72 and float(pk["rata_kematangan"]) == 111.0, (pk["indeks"], pk["rata_kematangan"]))
+cek("terverifikasi 63,92 (222 / 3 = 74)", float(pt["indeks"]) == 63.92 and float(pt["rata_kematangan"]) == 74.0, (pt["indeks"], pt["rata_kematangan"]))
+cek("SPO sama untuk klaim dan terverifikasi", pk["skor_spd"] == pt["skor_spd"])
+
+# Inovasi keempat: tahap Penerapan tetapi rancang bangun < 300 kata -> tidak layak (syarat IID tetap berlaku di IIPD).
+i4 = buat_polos("IIPD kurang kata", "penerapan")
+d4 = c.get(f"/api/inovasi/{i4}", **kepala(t_op3)).json()
+cek("syarat 300 kata dan indikator mandatori tetap berlaku: inovasi Penerapan tanpa itu tidak layak",
+    d4["layak"] is False and any("300" in m for m in d4["masalah_kelayakan"]) and len(d4["wajib_belum_terisi"]) == 5,
+    (d4["masalah_kelayakan"], len(d4["wajib_belum_terisi"])))
+rr = ringkas_op(t_op3)
+pk, pt = rr["iipd_klaim"], rr["iipd_terverifikasi"]
+cek("klaim menghitung semua inovasi Penerapan (n = 4, pembagi 4)", pk["jumlah_inovasi"] == 4 and pk["pembagi"] == 4, (pk["jumlah_inovasi"], pk["pembagi"]))
+cek("terverifikasi hanya yang layak (n = 3, pembagi 3)", pt["jumlah_inovasi"] == 3 and pt["pembagi"] == 3, (pt["jumlah_inovasi"], pt["pembagi"]))
+
+print("\n== Dasbor per peran dan rekap OPD ==")
+ring_admin = c.get("/api/statistik/ringkasan", **kepala(t_vr)).json()
+cek("admin/verifikator mendapat skor IID kabupaten (bukan IIPD)", ring_admin["proyeksi_terverifikasi"] is not None
+    and ring_admin["proyeksi_terverifikasi"]["mode"] == "daerah" and ring_admin["iipd_terverifikasi"] is None and ring_admin["opd"] is None)
+cek("IID kabupaten tetap memuat SPD 15 indikator dan syarat urusan pelayanan dasar",
+    ring_admin["proyeksi_terverifikasi"]["yandas_terpenuhi"] is not None and ring_admin["proyeksi_terverifikasi"]["skor_spd_maks"] == 63)
+cek("kategori IID kabupaten memakai kategori IID, bukan kategori IIPD",
+    ring_admin["proyeksi_terverifikasi"]["kategori"] in ("Sangat Inovatif", "Inovatif", "Kurang Inovatif", "Tidak Dapat Dinilai"),
+    ring_admin["proyeksi_terverifikasi"]["kategori"])
+op_ring = ringkas_op(t_op)
+cek("operator tidak pernah mendapat IID kabupaten", op_ring["proyeksi_klaim"] is None and op_ring["proyeksi_terverifikasi"] is None
+    and op_ring["iipd_terverifikasi"] is not None)
+cek("IIPD operator dihitung atas OPD-nya sendiri (DINKES) dan terpisah dari OPD lain",
+    op_ring["opd"]["kode"] == "DINKES" and ringkas_op(t_op2)["opd"]["kode"] == "DISTANPANGAN"
+    and op_ring["iipd_terverifikasi"]["jumlah_inovasi"] != 0)
+
+rekap = c.get("/api/statistik/opd", **kepala(t_vr)).json()
+b3 = next(x for x in rekap if x["opd"]["kode"] == opd3.kode)
+cek("rekap memuat kolom IIPD dan kategori seluruh OPD aktif", len(rekap) == OPD.objects.filter(aktif=True).count()
+    and all({"iipd_klaim", "iipd_terverifikasi", "kategori", "skor_spd", "jumlah_penerapan"} <= set(x) for x in rekap))
+# Klaim sesudah inovasi keempat (Penerapan, tanpa 300 kata): n = 4, 333 / 4 = 83,25; (83,25 + 30,4) x 0,4 + 25,2 = 70,66.
+cek("rekap OPD ketiga: terverifikasi 63,92 (n=3) dan klaim 70,66 (n=4), kategori Inovatif",
+    float(b3["iipd_terverifikasi"]) == 63.92 and float(b3["iipd_klaim"]) == 70.66 and b3["kategori"] == "Inovatif",
+    (b3["iipd_terverifikasi"], b3["iipd_klaim"], b3["kategori"]))
+cek("rekap sama persis dengan dasbor operator OPD itu",
+    b3["iipd_terverifikasi"] == ringkas_op(t_op3)["iipd_terverifikasi"]["indeks"]
+    and b3["iipd_klaim"] == ringkas_op(t_op3)["iipd_klaim"]["indeks"])
+cek("rekap: skor SPO 100,00 dan 4 inovasi tahap Penerapan", float(b3["skor_spd"]) == 100.0 and b3["jumlah_penerapan"] == 4, (b3["skor_spd"], b3["jumlah_penerapan"]))
+cek("rekap terurut dari IIPD tertinggi", [float(x["iipd_terverifikasi"]) for x in rekap] == sorted((float(x["iipd_terverifikasi"]) for x in rekap), reverse=True))
+cek("kategori rekap konsisten dengan angkanya", all(x["kategori"] == iga.kategori_iipd(x["iipd_terverifikasi"]) for x in rekap))
+# Kolom "Rata Kematangan" di rekap tetap definisi lama: rata-rata atas SELURUH inovasi OPD (6 inovasi:
+# 3 bernilai 111 dan 3 kosong), bukan pembagi MAX(2, n) milik IIPD.
+cek("rata kematangan di rekap tetap rata-rata atas seluruh inovasi OPD: klaim 55,5 dan terverifikasi 37,0",
+    float(b3["rata_skor_klaim"]) == 55.5 and float(b3["rata_skor_terverifikasi"]) == 37.0,
+    (b3["rata_skor_klaim"], b3["rata_skor_terverifikasi"]))
+cek("operator tidak boleh membuka rekap seluruh OPD", c.get("/api/statistik/opd", **kepala(t_op)).status_code == 403)
 
 print("\n== Ekspor ==")
 r = c.get("/api/ekspor/iga", **kepala(t_vr))
@@ -563,6 +762,37 @@ cek("sandi lama tidak berlaku setelah direset",
            content_type="application/json").status_code == 401)
 cek("sandi baru berlaku setelah direset",
     bool(masuk_dengan("uji_akun_baru", "SandiBaruLagi456")))
+
+
+print("\n== Menunjuk admin OPD (is_admin_opd) lewat Kelola Akun ==")
+User.objects.filter(username="uji_akun_adm").delete()
+akun_list = c.get("/api/akun-opd", **kepala(t_vr)).json()
+cek("daftar akun memuat is_admin_opd", all("is_admin_opd" in a for a in akun_list))
+cek("akun baru bukan admin OPD secara bawaan", next(a for a in akun_list if a["id"] == akun_baru_id)["is_admin_opd"] is False)
+t_baru = masuk_dengan("uji_akun_baru", "SandiBaruLagi456")
+cek("akun yang belum ditunjuk tidak boleh membuka SPO", c.get("/api/spo", **kepala(t_baru)).status_code == 403)
+cek("operator tidak boleh menunjuk admin OPD (sekalipun dirinya sendiri)",
+    c.post(f"/api/akun-opd/{akun_baru_id}/admin-opd", {"is_admin_opd": True}, content_type="application/json",
+           **kepala(t_baru)).status_code == 403)
+r = c.post(f"/api/akun-opd/{akun_baru_id}/admin-opd", {"is_admin_opd": True}, content_type="application/json", **kepala(t_vr))
+cek("verifikator berhasil menunjuk admin OPD", r.status_code == 200 and r.json()["is_admin_opd"] is True, r.content[:200])
+cek("akun yang ditunjuk langsung bisa membuka SPO OPD-nya", c.get("/api/spo", **kepala(t_baru)).status_code == 200)
+c.put(f"/api/spo/{spo[0].id}", {"pilihan": 1, "tautan": "https://drive.google.com/uji-baru"}, content_type="application/json", **kepala(t_baru))
+cek("yang ia isi adalah SPO DINKES (OPD diambil dari akunnya): admin DINKES lain melihatnya",
+    next(x for x in c.get("/api/spo", **kepala(t_ad)).json() if x["indikator_id"] == spo[0].id)["pilihan"] == 1)
+cek("penunjukan tercatat di log aktivitas", LogAktivitas.objects.filter(aksi="atur admin OPD").exists())
+r = c.post(f"/api/akun-opd/{akun_baru_id}/admin-opd", {"is_admin_opd": False}, content_type="application/json", **kepala(t_vr))
+cek("verifikator berhasil mencabut hak admin OPD", r.status_code == 200 and r.json()["is_admin_opd"] is False)
+cek("setelah dicabut, SPO kembali ditolak", c.get("/api/spo", **kepala(t_baru)).status_code == 403)
+cek("hanya akun operator yang bisa ditunjuk (verifikator -> 404)",
+    c.post(f"/api/akun-opd/{User.objects.get(username='uji_verif').id}/admin-opd", {"is_admin_opd": True},
+           content_type="application/json", **kepala(t_vr)).status_code == 404)
+r = c.post("/api/akun-opd", {"username": "uji_akun_adm", "password": "SandiPanjang123", "opd_id": dinkes.id,
+                              "is_admin_opd": True}, content_type="application/json", **kepala(t_vr))
+cek("akun baru bisa langsung dibuat sebagai admin OPD", r.status_code == 201 and r.json()["is_admin_opd"] is True, r.content[:200])
+cek("akun admin OPD baru langsung bisa membuka SPO",
+    c.get("/api/spo", **kepala(masuk_dengan("uji_akun_adm", "SandiPanjang123"))).status_code == 200)
+User.objects.filter(username="uji_akun_adm").delete()
 
 User.objects.filter(username="uji_akun_baru").delete()
 

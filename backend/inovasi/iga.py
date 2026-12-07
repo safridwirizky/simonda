@@ -1,14 +1,25 @@
-"""Katalog indikator dan mesin skor Indeks Inovasi Daerah 2026.
+"""Katalog indikator dan mesin skor Indeks Inovasi Daerah (IID) dan Indeks Inovasi
+Perangkat Daerah (IIPD).
 
-Sumber tunggal: Lampiran I dan Lampiran II Surat Kepala BSKDN Kemendagri
-Nomor 400.10.11/1887/BSKDN tanggal 29 April 2026.
+Dua indeks dihitung dari data inovasi yang sama:
 
-Angka maksimum di bawah diverifikasi ulang terhadap dokumen: SPD 63,
-indikator SID 111, Jumlah Inovasi 76, total 250. Jalankan uji_skor.py
-setiap kali katalog diubah.
+  * IID kabupaten (akun admin/verifikator): Lampiran I dan II Surat Kepala BSKDN
+    Kemendagri Nomor 400.10.11/1887/BSKDN tanggal 29 April 2026. Angka maksimum:
+    SPD 63, indikator SID 111, Jumlah Inovasi 76, total 250.
+  * IIPD per Perangkat Daerah/Unit Pelaksana (akun operator): Juknis IIPD Rote Ndao
+    2026, yang mengadaptasi IID. 20 indikator SIPD sama dengan 20 indikator SID;
+    hanya inovasi tahap Penerapan yang dinilai; Jumlah Inovasi paling banyak 10
+    inovasi x 7,6; pembagi rata-rata MAX(2, n); tanpa syarat 6 urusan pelayanan
+    dasar; SPD-nya 6 indikator ekosistem (skor 0-4) yang dinilai per OPD.
+
+Dua "SPD" berbeda: SPD = Satuan Pemerintah Daerah (15 indikator IID, tingkat
+kabupaten) dan SPO = Satuan Perangkat Daerah (6 indikator IIPD, per OPD; juknis IIPD
+menyebutnya SPD juga, dinamai SPO di kode agar tidak tertukar).
+
+Jalankan uji_skor.py setiap kali katalog atau rumus diubah.
 """
 
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 # (nomor, sub, variabel, nama, bobot, wajib, (parameter 1, parameter 2, parameter 3))
 
@@ -66,59 +77,143 @@ SPD = [
       "Sosialisasi, fasilitasi, dan insentif pembiayaan")),
 ]
 
+
+# ------------------------- SPO: Satuan Perangkat Daerah (IIPD) -------------------------
+# Juknis IIPD Bab VIII: 6 indikator ekosistem inovasi, dinilai per Perangkat Daerah/Unit
+# Pelaksana, skor 0-4 per indikator (uraian skor 1-4; skor 0 = tidak ada bukti/dukungan).
+# Diisi oleh akun operator yang is_admin_opd, untuk OPD-nya sendiri.
+# (nomor, sub, variabel, nama, bobot, wajib, (uraian skor 1, 2, 3, 4))
+
+VARIABEL_SPO = "Ekosistem dan Tata Kelola Inovasi"
+
+SPO = [
+    (1, '', VARIABEL_SPO, 'Komitmen dan tata kelola inovasi', '1', False,
+     ('Rencana atau pernyataan',
+      'Penanggung jawab ditetapkan tetapi mekanisme belum jelas/konsisten',
+      'Peran dan mekanisme jelas serta dijalankan',
+      'Berjalan rutin, dievaluasi pimpinan, dan ditindaklanjuti')),
+    (2, '', VARIABEL_SPO, 'Integrasi inovasi dalam perencanaan dan kinerja', '1', False,
+     ('Gagasan belum terhubung dengan perencanaan',
+      'Sebagian masuk rencana tetapi target belum terukur',
+      'Inovasi prioritas terkait target',
+      'Capaian digunakan dalam evaluasi dan perencanaan berikutnya')),
+    (3, '', VARIABEL_SPO, 'Dukungan pendanaan inovasi', '1', False,
+     ('Dukungan pada satu tahun anggaran',
+      'Ada pada dua tahun tetapi keterkaitan/kesinambungan belum jelas',
+      'Ada pada dua tahun berturut-turut dan terkait jelas',
+      'Ada dua tahun berturut-turut, pelaksanaan terbukti, dievaluasi dan/atau direncanakan berlanjut')),
+    (4, '', VARIABEL_SPO, 'Dukungan sumber daya dan kapasitas aparatur', '1', False,
+     ('Rencana atau bergantung pada individu',
+      'Dukungan sebagian',
+      'Personel/sarana utama dan pembinaan tersedia',
+      'Kebutuhan dan kapasitas dikembangkan berkala serta dievaluasi')),
+    (5, '', VARIABEL_SPO, 'Kolaborasi dan budaya inovasi', '1', False,
+     ('Kegiatan insidental',
+      'Mekanisme/kolaborasi terbatas',
+      'Ruang gagasan dan kolaborasi berkala',
+      'Kolaborasi dan pembelajaran rutin serta hasilnya digunakan')),
+    (6, '', VARIABEL_SPO, 'Evaluasi dan keberlanjutan ekosistem inovasi', '1', False,
+     ('Pemantauan informal tanpa catatan',
+      'Evaluasi belum teratur/tindak lanjut belum jelas',
+      'Portofolio dipantau berkala dan pengampu ditetapkan',
+      'Evaluasi memperbaiki ekosistem dan menjaga kesinambungan/alih pengetahuan')),
+]
+
+# Bukti/data dukung yang diminta juknis IIPD (tidak memengaruhi skor).
+PANDUAN = {
+    "spo": {
+        1: 'SK tim/penanggung jawab; surat tugas; pembagian peran; pedoman/SOP; notulen; bukti arahan dan tindak lanjut pimpinan.',
+        2: 'Renstra/Renja atau dokumen perencanaan unit; perjanjian kinerja/rencana aksi; indikator dan laporan kinerja; matriks masalah-inovasi-output-target.',
+        3: 'DPA tahun berjalan dan satu tahun sebelumnya; bagian program/kegiatan/subkegiatan/keluaran dan mata belanja yang mendukung inovasi; bukti realisasi jika tersedia. Untuk sekolah/Puskesmas dapat menggunakan dokumen anggaran relevan dan sah. Nilai berdasarkan keterlacakan dan kesinambungan, bukan nominal. Untuk penilaian tahun 2026, dua tahun anggaran yang diperiksa adalah DPA 2025 dan DPA 2026; DPA Perangkat Daerah pengampu dapat dipakai untuk Unit Pelaksana bila dukungan kepada unit/inovasi yang bersangkutan dapat ditelusuri.',
+        4: 'Surat tugas/daftar pelaksana; pelatihan/pendampingan; sarana, teknologi, data dan bukti pemanfaatannya. Di sekolah mencakup pendidik/tenaga kependidikan; di Puskesmas mencakup tenaga kesehatan/pendukung.',
+        5: 'Penjaringan ide; forum/klinik inovasi; notulen/daftar hadir; kerja sama lintas bidang atau mitra; berbagi pembelajaran; penghargaan/pengakuan inovator.',
+        6: 'Instrumen/laporan pemantauan; daftar inovasi dan status; kendala/tindak lanjut; dokumentasi pembelajaran; pengampu dan rencana keberlanjutan.',
+    },
+    "sid": {
+        1: 'Halaman depan dan halaman yang memuat nama inovasi pada regulasi yang berlaku dan sesuai tahun penerapan.',
+        2: 'SK/surat tugas/surat perintah yang mencantumkan personel dan peran masing-masing.',
+        3: 'DPA atau dokumen anggaran dengan program/kegiatan dan mata belanja penerapan inovasi diberi tanda. Sekolah dapat memakai BOSP; sektor kesehatan dapat memakai BOK/JKN sesuai aturan.',
+        4: 'Foto kegiatan/alat, tangkapan layar sistem atau aplikasi, dan tautan bila tersedia.',
+        5: 'Surat tugas/undangan, daftar hadir, sertifikat atau bukti transfer pengetahuan. Sertifikat minimal satu.',
+        6: 'Bagian RKPD yang memuat program/kegiatan. Dokumen setara dapat berupa RKAS (sekolah), RUK/RPK (Puskesmas), atau RBA (BLUD).',
+        7: 'SK, kerja sama, hibah/CSR, publikasi media, atau bukti forum masyarakat. Aktor dapat berasal dari akademisi, bisnis, komunitas, pemerintah, dan media.',
+        8: 'SK, surat tugas, atau surat perintah. Untuk unit dapat berupa penugasan kepala Puskesmas atau kepala sekolah sesuai ketentuan.',
+        9: 'SK, surat penugasan/perintah, atau dokumen lain yang membuktikan keterlibatan perangkat daerah.',
+        10: 'Foto kegiatan, tangkapan layar media sosial/situs, pameran, atau pemberitaan media.',
+        11: 'Manual book/buku petunjuk, tangkapan layar, serta tautan publikasi pedoman.',
+        12: 'Bukti metode manual/langsung, hotline, media sosial, dan layanan online melalui situs/aplikasi/AI.',
+        13: 'SOP yang mencantumkan tahapan dan durasi layanan, disahkan pejabat berwenang.',
+        14: 'Rekap pengaduan, rasio penyelesaian, tangkapan layar kanal, dan dokumentasi tindak lanjut.',
+        15: 'Tangkapan layar/tautan aplikasi atau dokumen/foto yang menunjukkan integrasi layanan.',
+        16: 'PKS/MoU, dokumen replikasi, surat korespondensi, atau pernyataan dari daerah yang mereplikasi. Adopsi internal dicatat sebagai praktik baik lokal tetapi tidak menggantikan bukti replikasi ke daerah lain.',
+        17: 'Proposal/laporan yang menunjukkan tahapan dan waktu penciptaan atau pengembangan inovasi.',
+        18: 'Daftar/tangkapan layar penerima manfaat; data unit sasaran; laporan belanja/keuangan; rekap produk; atau analisis tren. Gunakan data pada unit penerima manfaat tempat inovasi dilaksanakan.',
+        19: 'Laporan monev internal, hasil survei/testimoni, atau laporan penelitian/kajian eksternal.',
+        20: 'Video maksimal 5 menit, memuat latar belakang, penjaringan ide, pemilihan ide, manfaat, dan dampak inovasi.',
+    },
+}
+
+def panduan(aspek: str, nomor: int) -> str:
+    """Bukti dukung yang diminta juknis untuk satu indikator (kosong bila tidak ada)."""
+    return PANDUAN.get(aspek, {}).get(nomor, "")
+
+
+# ------------------------- SID/SIPD: 20 indikator per inovasi -------------------------
+# Sama persis dengan 20 indikator SID IID (Lampiran II); penomoran lokal 1-20 (IID: 16-35).
+# Indikator mandatori (wajib) mengikuti IID: 1, 2, 17, 18, 20.
 SID = [
-    (16, "", "Infrastruktur", "Regulasi Inovasi Daerah", "3", True,
+    (1, "", "Infrastruktur", "Regulasi Inovasi Daerah", "3", True,
      ("SK Kepala Daerah atau SK Kepala Perangkat Daerah a.n. Kepala Daerah",
       "Peraturan Kepala Daerah", "Peraturan Daerah")),
-    (17, "", "Infrastruktur", "Ketersediaan dan peran SDM terhadap inovasi daerah", "2", True,
+    (2, "", "Infrastruktur", "Ketersediaan dan peran SDM terhadap inovasi daerah", "2", True,
      ("1-10 SDM", "11-30 SDM", "Lebih dari 30 SDM")),
-    (18, "", "Infrastruktur", "Dukungan anggaran", "2", False,
+    (3, "", "Infrastruktur", "Dukungan anggaran", "2", False,
      ("Satu tahun anggaran", "Dua tahun berturut-turut", "T-0, T-1, dan T-2")),
-    (19, "", "Kecanggihan Produk", "Alat Kerja", "2", False,
+    (4, "", "Kecanggihan Produk", "Alat Kerja", "2", False,
      ("Manual atau non elektronik", "Didukung perangkat elektronik",
       "Didukung sistem informasi daring atau AI")),
-    (20, "", "Infrastruktur", "Bimtek inovasi", "1", False,
+    (5, "", "Infrastruktur", "Bimtek inovasi", "1", False,
      ("1 kali dalam 3 tahun", "2 kali dalam 3 tahun", "3 kali atau lebih")),
-    (21, "", "Infrastruktur", "Integrasi program dan kegiatan inovasi dalam RKPD", "2", False,
+    (6, "", "Infrastruktur", "Integrasi program dan kegiatan inovasi dalam RKPD", "2", False,
      ("RKPD T-1 atau T-2", "RKPD T-1 dan T-2", "RKPD T-1, T-2, dan T-0")),
-    (22, "", "Output Pengetahuan dan Teknologi", "Keterlibatan aktor inovasi", "1", False,
+    (7, "", "Output Pengetahuan dan Teknologi", "Keterlibatan aktor inovasi", "1", False,
      ("3 aktor termasuk pelaksana", "4 aktor", "5 aktor atau lebih")),
-    (23, "", "Output Pengetahuan dan Teknologi", "Pelaksana inovasi daerah", "1", False,
+    (8, "", "Output Pengetahuan dan Teknologi", "Pelaksana inovasi daerah", "1", False,
      ("Ada pelaksana tanpa surat penetapan",
       "Surat Penugasan Kepala Perangkat Daerah atau setara",
       "SK Kepala Daerah atau SK Kepala Perangkat Daerah a.n. Kepala Daerah")),
-    (24, "", "Output Pengetahuan dan Teknologi", "Jejaring inovasi", "1", False,
+    (9, "", "Output Pengetahuan dan Teknologi", "Jejaring inovasi", "1", False,
      ("2 Perangkat Daerah", "3-4 Perangkat Daerah", "5 Perangkat Daerah atau lebih")),
-    (25, "", "Output Pengetahuan dan Teknologi", "Sosialisasi Inovasi Daerah", "1", False,
+    (10, "", "Output Pengetahuan dan Teknologi", "Sosialisasi Inovasi Daerah", "1", False,
      ("Foto kegiatan berlatar spanduk inovasi",
       "Konten media sosial atau pemberitaan milik pemda",
       "Media berita bukan milik pemerintah daerah")),
-    (26, "", "Kecepatan Bisnis Proses", "Pedoman teknis", "1", False,
+    (11, "", "Kecepatan Bisnis Proses", "Pedoman teknis", "1", False,
      ("Buku manual cetak", "Buku dalam bentuk elektronik",
       "Buku yang dapat diakses secara daring")),
-    (27, "", "Kecepatan Bisnis Proses", "Kemudahan informasi layanan", "1", False,
+    (12, "", "Kecepatan Bisnis Proses", "Kemudahan informasi layanan", "1", False,
      ("1 dari 4 metode", "2 dari 4 metode", "3 metode atau lebih")),
-    (28, "", "Kecepatan Bisnis Proses", "Kemudahan proses inovasi yang dihasilkan", "2", False,
+    (13, "", "Kecepatan Bisnis Proses", "Kemudahan proses inovasi yang dihasilkan", "2", False,
      ("Hasil diperoleh 6 hari atau lebih", "Hasil diperoleh 2-5 hari",
       "Hasil diperoleh 1 hari")),
-    (29, "", "Kecepatan Bisnis Proses", "Penyelesaian layanan pengaduan", "1", False,
+    (14, "", "Kecepatan Bisnis Proses", "Penyelesaian layanan pengaduan", "1", False,
      ("\u2264 50% atau tidak ada pengaduan", "51% s.d. 90%", "\u2265 91%")),
-    (30, "", "Kecanggihan Produk", "Layanan Terintegrasi", "2", False,
+    (15, "", "Kecanggihan Produk", "Layanan Terintegrasi", "2", False,
      ("Layanan berjalan terpisah atau independen",
       "Terintegrasi dalam satu portal unit organisasi",
       "Terintegrasi dengan unit organisasi lain")),
-    (31, "", "Kecanggihan Produk", "Replikasi", "3", False,
+    (16, "", "Kecanggihan Produk", "Replikasi", "3", False,
      ("Pernah 1 kali direplikasi", "Pernah 2 kali di daerah berbeda",
       "Pernah 3 kali di daerah berbeda")),
-    (32, "", "Kecepatan Bisnis Proses", "Kecepatan penciptaan inovasi", "2", True,
+    (17, "", "Kecepatan Bisnis Proses", "Kecepatan penciptaan inovasi", "2", True,
      ("9 bulan atau lebih", "5-8 bulan", "1-4 bulan")),
-    (33, "", "Jumlah Inovasi dan Hasil Kreatif", "Kemanfaatan inovasi", "3", True,
+    (18, "", "Jumlah Inovasi dan Hasil Kreatif", "Kemanfaatan inovasi", "3", True,
      ("Penerima manfaat 1-200 orang", "Penerima manfaat 201-500 orang",
       "Penerima manfaat 501 orang atau lebih")),
-    (34, "", "Jumlah Inovasi dan Hasil Kreatif", "Monitoring dan Evaluasi Inovasi Daerah", "2", False,
+    (19, "", "Jumlah Inovasi dan Hasil Kreatif", "Monitoring dan Evaluasi Inovasi Daerah", "2", False,
      ("Laporan monev internal pemda", "Laporan Survei Kepuasan Masyarakat",
       "Monev eksternal berbasis penelitian atau kajian")),
-    (35, "", "Jumlah Inovasi dan Hasil Kreatif", "Video inovasi daerah", "4", True,
+    (20, "", "Jumlah Inovasi dan Hasil Kreatif", "Video inovasi daerah", "4", True,
      ("Memenuhi 1-2 unsur substansi", "Memenuhi 3-4 unsur substansi",
       "Memenuhi 5 unsur substansi")),
 ]
@@ -126,20 +221,24 @@ SID = [
 # Indikator SID yang bukti dukungnya lazim berupa surat/dokumen resmi (SK,
 # surat penugasan, undangan bimtek, dsb) -- untuk baris-baris ini formulir
 # menampilkan kolom nomor dan tanggal surat/dokumen tambahan.
-INDIKATOR_PERLU_DOKUMEN = [16, 17, 18, 20, 21, 22, 23, 24, 28, 31]
+# Nomor lokal indikator SID/SIPD yang punya perlakuan khusus.
+NOMOR_KEMANFAATAN = 18   # Kemanfaatan inovasi: enam basis ukur a-f
+
+INDIKATOR_PERLU_DOKUMEN = [1, 2, 3, 5, 6, 7, 8, 9, 13, 16]
 
 # ------------------------- ekstensi berkas bukti dukung -------------------------
-# SPD selalu PDF -- dokumen kebijakan/legal tingkat daerah. SID default PDF,
-# kecuali indikator 35 (Video inovasi daerah, wajib berkas video) dan
-# indikator 25 & 30 (Sosialisasi Inovasi Daerah, Layanan Terintegrasi -- lazim
+# SPD dan SPO selalu PDF -- dokumen kebijakan/legal. SID default PDF,
+# kecuali indikator 20 (Video inovasi daerah, wajib berkas video) dan
+# indikator 10 & 15 (Sosialisasi Inovasi Daerah, Layanan Terintegrasi -- lazim
 # berupa tangkapan layar/foto selain dokumen PDF).
 EKSTENSI_SPD = ["pdf"]
+EKSTENSI_SPO = ["pdf"]
 EKSTENSI_SID_DEFAULT = ["pdf"]
 EKSTENSI_SID_GAMBAR = ["pdf", "jpg", "jpeg", "png"]
 EKSTENSI_SID_VIDEO = ["mp4", "mov", "avi", "mkv", "webm", "wmv", "m4v", "3gp", "mpeg", "mpg"]
 
-INDIKATOR_SID_VIDEO = [35]
-INDIKATOR_SID_GAMBAR = [25, 30]
+INDIKATOR_SID_VIDEO = [20]
+INDIKATOR_SID_GAMBAR = [10, 15]
 
 
 def ekstensi_sid_diizinkan(nomor_indikator: int) -> list:
@@ -151,8 +250,8 @@ def ekstensi_sid_diizinkan(nomor_indikator: int) -> list:
     return EKSTENSI_SID_DEFAULT
 
 
-# Basis ukur alternatif indikator 33 (Kemanfaatan Inovasi), Lampiran II butir 33
-# a-f. OPD memilih tepat satu basis -- tiap basis punya ambang parameter 1-3
+# Basis ukur alternatif indikator Kemanfaatan Inovasi (nomor 33 di Lampiran II IID,
+# 18 di SANDO) butir a-f. OPD memilih tepat satu basis -- tiap basis punya ambang parameter 1-3
 # sendiri, tidak bisa dicampur.
 BASIS_KEMANFAATAN = [
     ("a", "Jumlah penerima manfaat (orang)"),
@@ -205,22 +304,6 @@ URUSAN_YANDAS = [
     "Sosial",
 ]
 
-# ------------- konstanta penilaian khusus akun Perangkat Daerah -------------
-# Akun Perangkat Daerah (operator OPD di SANDO) tidak mengisi instrumen SPD --
-# SPD adalah indikator tingkat daerah/kabupaten (diisi verifikator/admin),
-# bukan sesuatu yang dikerjakan per Perangkat Daerah -- dan tidak dibebani
-# syarat sebaran 6 urusan wajib pelayanan dasar, karena syarat itu hanya
-# bermakna bila dihitung gabungan seluruh OPD pada level daerah. Formula di
-# bawah ini hanya menilai kematangan dan jumlah inovasi milik satu Perangkat
-# Daerah, dengan pembagi dan skala jumlah inovasi yang realistis untuk satu
-# OPD. MAKS_TOTAL_PD = 111 (rata kematangan SID, skala sama dengan akun
-# Admin) + 40 (skor jumlah inovasi versi Perangkat Daerah).
-PEMBAGI_MINIMAL_PD = 3
-MAKS_JUMLAH_INOVASI_PD = Decimal("40")
-BOBOT_JUMLAH_INOVASI_PD = Decimal("8")
-BATAS_INOVASI_PD = 5
-MAKS_TOTAL_PD = Decimal("151")
-
 KATEGORI = [
     (Decimal("65.01"), "Sangat Inovatif"),
     (Decimal("40.01"), "Inovatif"),
@@ -242,9 +325,12 @@ def kategori(iid) -> str:
     return "Tidak Dapat Dinilai"
 
 
-def skor_baris(bobot, pilihan: int) -> Decimal:
-    """Satu baris indikator: bobot dikali parameter terpilih (0 bila belum diisi)."""
-    p = max(0, min(int(pilihan or 0), 3))
+def skor_baris(bobot, pilihan: int, maks: int = 3) -> Decimal:
+    """Satu baris indikator: bobot dikali parameter terpilih (0 bila belum diisi).
+
+    SID dan SPD memakai parameter 1-3 (maks=3); SPO (IIPD) memakai skor 0-4 (maks=4).
+    """
+    p = max(0, min(int(pilihan or 0), maks))
     return Decimal(str(bobot)) * p
 
 
@@ -295,63 +381,6 @@ def hitung_indeks(skor_spd, skor_sid_tiap_inovasi: list, urusan_yandas_terpenuhi
     }
 
 
-def skor_jumlah_inovasi_pd(n: int) -> Decimal:
-    """Skor jumlah inovasi untuk akun Perangkat Daerah.
-
-    Tidak ada syarat sebaran urusan wajib pelayanan dasar di sini -- syarat
-    itu (lihat skor_jumlah_inovasi di atas) hanya relevan pada level daerah,
-    bukan per Perangkat Daerah.
-    """
-    return min(n, BATAS_INOVASI_PD) * BOBOT_JUMLAH_INOVASI_PD
-
-
-def hitung_indeks_pd(skor_sid_tiap_inovasi: list) -> dict:
-    """Menghitung proyeksi indeks inovasi untuk akun Perangkat Daerah.
-
-    Dipakai menggantikan hitung_indeks() saat yang login adalah akun
-    operator OPD (Perangkat Daerah), bukan Admin/Verifikator. Berbeda dari
-    hitung_indeks():
-    - tidak memasukkan skor SPD -- SPD adalah instrumen tingkat daerah yang
-      tidak diisi oleh Perangkat Daerah;
-    - tidak mensyaratkan MIN_URUSAN_YANDAS/URUSAN_YANDAS -- syarat sebaran
-      urusan wajib pelayanan dasar hanya bermakna digabung seluruh OPD;
-    - memakai PEMBAGI_MINIMAL_PD (3 inovasi per Perangkat Daerah) serta skala
-      skor jumlah inovasi (BATAS_INOVASI_PD, BOBOT_JUMLAH_INOVASI_PD,
-      MAKS_JUMLAH_INOVASI_PD) dan skor total maksimum (MAKS_TOTAL_PD) yang
-      lebih kecil, sesuai beban realistis satu Perangkat Daerah.
-
-    skor_sid_tiap_inovasi : daftar skor SID (indikator 16-35) per inovasi
-                            milik satu Perangkat Daerah
-    """
-    n = len(skor_sid_tiap_inovasi)
-    pembagi = max(PEMBAGI_MINIMAL_PD, n)
-    total_sid = sum((Decimal(str(s)) for s in skor_sid_tiap_inovasi), Decimal("0"))
-    rata_kematangan = total_sid / pembagi if pembagi else Decimal("0")
-
-    skor_jumlah = skor_jumlah_inovasi_pd(n)
-    skor_sid = rata_kematangan + skor_jumlah
-    skor_total = skor_sid
-    iid = skor_total / MAKS_TOTAL_PD * 100
-
-    return {
-        "mode": "perangkat_daerah",
-        "jumlah_inovasi": n,
-        "pembagi": pembagi,
-        "skor_spd": None,
-        "rata_kematangan": round(rata_kematangan, 2),
-        "skor_jumlah_inovasi": round(skor_jumlah, 2),
-        "skor_jumlah_inovasi_maks": MAKS_JUMLAH_INOVASI_PD,
-        "skor_sid": round(skor_sid, 2),
-        "skor_total": round(skor_total, 2),
-        "skor_total_maks": MAKS_TOTAL_PD,
-        "indeks": round(iid, 2),
-        "kategori": kategori(iid),
-        "yandas_terpenuhi": None,
-        "yandas_kurang": None,
-        "kursi_kosong": max(0, PEMBAGI_MINIMAL_PD - n),
-    }
-
-
 def potensi_tambahan(skor_spd, skor_sid_tiap_inovasi: list, urusan_yandas_terpenuhi: int,
                      skor_inovasi_baru) -> Decimal:
     """Berapa poin indeks yang didapat bila satu inovasi lagi ditambahkan.
@@ -363,6 +392,110 @@ def potensi_tambahan(skor_spd, skor_sid_tiap_inovasi: list, urusan_yandas_terpen
     sesudah = hitung_indeks(skor_spd, list(skor_sid_tiap_inovasi) + [skor_inovasi_baru],
                             urusan_yandas_terpenuhi)
     return sesudah["indeks"] - sebelum["indeks"]
+
+
+# ------------------------------- IIPD per OPD -------------------------------
+# Juknis IIPD Rote Ndao 2026 (Bab VIII-XI), yang mengadaptasi IID:
+#   IIPD = Skor SPO x 25,2% + Skor SIPD x 74,8%            (skala 0-100)
+#   Skor SPO  = jumlah nilai 6 indikator (skor 0-4) / 24 x 100
+#   Skor SIPD = (rata-rata skor 20 indikator + skor Jumlah Inovasi) / 187 x 100
+#   rata-rata = jumlah skor 20 indikator seluruh inovasi tahap Penerapan / MAX(2, n)
+#   skor Jumlah Inovasi = MIN(n, 10) x 7,6                  (maksimum 76)
+
+PARAMETER_MAKS_SPO = 4                    # skor 0-4 per indikator SPO
+MAKS_SPO_MENTAH = Decimal("24")           # 6 indikator x 4
+MAKS_SIPD = Decimal("187")                # 111 + 76
+BOBOT_JUMLAH_INOVASI_IIPD = Decimal("7.6")
+BATAS_INOVASI_IIPD = 10
+MAKS_JUMLAH_INOVASI_IIPD = Decimal("76")
+PEMBAGI_MINIMAL_IIPD = 2                  # MAX(2, n): minimal 2 inovasi tahap Penerapan per OPD
+BOBOT_SPO = Decimal("25.2")               # persen
+BOBOT_SIPD = Decimal("74.8")              # persen
+
+# Kategori nilai akhir IIPD. Batas bawah eksklusif ("> 20,00"), kecuali kelompok pertama
+# yang mencakup 0,00 s.d. 20,00. Tidak sama dengan kategori IID kabupaten di atas.
+KATEGORI_IIPD = [
+    (Decimal("80"), "Sangat Inovatif"),
+    (Decimal("60"), "Inovatif"),
+    (Decimal("40"), "Cukup Inovatif"),
+    (Decimal("20"), "Kurang Inovatif"),
+]
+KATEGORI_IIPD_TERENDAH = "Belum Berkembang"
+DAFTAR_KATEGORI_IIPD = [KATEGORI_IIPD_TERENDAH] + [nama for _batas, nama in reversed(KATEGORI_IIPD)]
+
+
+def bulatkan(nilai, tempat: str = "0.01") -> Decimal:
+    """Pembulatan setengah ke atas (0,005 -> 0,01), bukan pembulatan bankir."""
+    return Decimal(str(nilai)).quantize(Decimal(tempat), rounding=ROUND_HALF_UP)
+
+
+def kategori_iipd(iipd) -> str:
+    """Kategori dari nilai akhir IIPD. Dinilai pada angka yang tampil (2 desimal),
+    supaya 20,004 yang tampil sebagai 20,00 tidak masuk kelompok "> 20,00"."""
+    nilai = bulatkan(iipd)
+    for batas, nama in KATEGORI_IIPD:
+        if nilai > batas:
+            return nama
+    return KATEGORI_IIPD_TERENDAH
+
+
+def skor_spo_lokal(jumlah_nilai) -> Decimal:
+    """Skor SPO = (jumlah nilai 6 indikator / 24) x 100."""
+    return Decimal(str(jumlah_nilai)) / MAKS_SPO_MENTAH * 100
+
+
+def skor_jumlah_inovasi_iipd(n: int) -> Decimal:
+    """n inovasi tahap Penerapan x 7,6, paling banyak 10 inovasi (76 poin). Tanpa syarat
+    sebaran urusan pelayanan dasar -- syarat itu hanya berlaku pada IID kabupaten."""
+    return min(max(int(n), 0), BATAS_INOVASI_IIPD) * BOBOT_JUMLAH_INOVASI_IIPD
+
+
+def hitung_iipd(jumlah_nilai_spo, skor_sid_tiap_inovasi: list) -> dict:
+    """Menghitung IIPD satu Perangkat Daerah/Unit Pelaksana.
+
+    jumlah_nilai_spo         : jumlah nilai 6 indikator SPO (0-24)
+    skor_sid_tiap_inovasi    : skor 20 indikator (0-111) tiap inovasi tahap Penerapan
+                               milik OPD itu (klaim atau terverifikasi)
+
+    Pembagi rata-rata MAX(2, n) dengan n = SEMUA inovasi tahap Penerapan (tanpa batas 10;
+    batas 10 hanya untuk skor Jumlah Inovasi), seperti MAX(12, n) pada IID.
+    Hanya angka akhir yang dibulatkan; antara-antara dihitung penuh, jadi komponen yang
+    tampil bisa berbeda 0,01 bila dijumlah dengan tangan.
+    """
+    n = len(skor_sid_tiap_inovasi)
+    pembagi = max(PEMBAGI_MINIMAL_IIPD, n)
+    total_sid = sum((Decimal(str(s)) for s in skor_sid_tiap_inovasi), Decimal("0"))
+    rata_kematangan = total_sid / pembagi
+
+    skor_jumlah = skor_jumlah_inovasi_iipd(n)
+    skor_sipd_mentah = rata_kematangan + skor_jumlah
+    skor_sipd = skor_sipd_mentah / MAKS_SIPD * 100
+    skor_spo = skor_spo_lokal(jumlah_nilai_spo)
+
+    iipd = skor_spo * BOBOT_SPO / 100 + skor_sipd * BOBOT_SIPD / 100
+    nilai = bulatkan(iipd)
+
+    return {
+        "jumlah_inovasi": n,
+        "pembagi": pembagi,
+        "kursi_kosong": max(0, PEMBAGI_MINIMAL_IIPD - n),
+        "jumlah_inovasi_dihitung": min(n, BATAS_INOVASI_IIPD),
+        "batas_inovasi": BATAS_INOVASI_IIPD,
+        "sisa_slot": max(0, BATAS_INOVASI_IIPD - n),
+        "skor_spd_mentah": bulatkan(jumlah_nilai_spo),
+        "skor_spd_mentah_maks": MAKS_SPO_MENTAH,
+        "skor_spd": bulatkan(skor_spo),
+        "rata_kematangan": bulatkan(rata_kematangan),
+        "skor_jumlah_inovasi": bulatkan(skor_jumlah),
+        "skor_jumlah_inovasi_maks": MAKS_JUMLAH_INOVASI_IIPD,
+        "skor_sipd_mentah": bulatkan(skor_sipd_mentah),
+        "skor_sipd_maks": MAKS_SIPD,
+        "skor_sipd": bulatkan(skor_sipd),
+        "bobot_spd": BOBOT_SPO,
+        "bobot_sipd": BOBOT_SIPD,
+        "indeks": nilai,
+        "kategori": kategori_iipd(nilai),
+    }
 
 
 # ------------------- klasifikasi kematangan per inovasi -------------------

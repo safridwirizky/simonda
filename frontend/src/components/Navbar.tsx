@@ -5,8 +5,8 @@ import { LayoutDashboard, Lightbulb, FileSpreadsheet, BarChart3, LogIn, LogOut, 
 interface NavbarProps {
   user: UserProfile | null;
   tahun: number | null;
-  activeTab: 'dashboard' | 'inovasi' | 'spd' | 'rekap' | 'akun' | 'monitoring';
-  setActiveTab: (tab: 'dashboard' | 'inovasi' | 'spd' | 'rekap' | 'akun' | 'monitoring') => void;
+  activeTab: 'dashboard' | 'inovasi' | 'spd' | 'spo' | 'rekap' | 'akun' | 'monitoring';
+  setActiveTab: (tab: 'dashboard' | 'inovasi' | 'spd' | 'spo' | 'rekap' | 'akun' | 'monitoring') => void;
   onOpenLogin: () => void;
   onLogout: () => void;
 }
@@ -74,6 +74,21 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <span>Inovasi Daerah</span>
                 </button>
               </>
+            )}
+
+            {/* Satuan Perangkat Daerah (IIPD): hanya admin OPD, untuk OPD-nya sendiri */}
+            {user?.bisa_kelola_spo && (
+              <button
+                onClick={() => setActiveTab('spo')}
+                className={`flex items-center space-x-2 px-3 py-2 rounded-lg text-sm font-semibold transition-all ${
+                  activeTab === 'spo'
+                    ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                }`}
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>SPD OPD (6)</span>
+              </button>
             )}
 
             {user?.bisa_verifikasi && (
@@ -190,6 +205,17 @@ export const Navbar: React.FC<NavbarProps> = ({
             <Lightbulb className="w-4 h-4 mb-0.5" />
             <span>Inovasi</span>
           </button>
+          {user.bisa_kelola_spo && (
+            <button
+              onClick={() => setActiveTab('spo')}
+              className={`flex flex-col items-center py-1 px-2 ${
+                activeTab === 'spo' ? 'text-emerald-400 font-bold' : 'text-slate-400'
+              }`}
+            >
+              <FileSpreadsheet className="w-4 h-4 mb-0.5" />
+              <span>SPD OPD</span>
+            </button>
+          )}
           {user.bisa_verifikasi && (
             <>
               <button

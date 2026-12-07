@@ -15,7 +15,7 @@ django.setup()
 
 from django.test import Client  # noqa: E402
 
-from inovasi.models import OPD, Indikator, Inovasi, Periode, User  # noqa: E402
+from inovasi.models import OPD, Indikator, Inovasi, NilaiSPO, Periode, User  # noqa: E402
 
 c = Client()
 lolos = gagal = 0
@@ -54,6 +54,8 @@ User.objects.create_user("kon_opd", password=SANDI, peran=User.OPERATOR, opd=opd
                          first_name="Operator", last_name="Dinkes")
 User.objects.create_user("kon_verif", password=SANDI, peran=User.VERIFIKATOR,
                          opd=OPD.objects.get(kode="BAPPERIDA"), first_name="Verifikator")
+User.objects.create_user("kon_adm", password=SANDI, peran=User.OPERATOR, opd=opd, is_admin_opd=True,
+                         first_name="Admin", last_name="Dinkes")
 
 
 def masuk(n):
@@ -61,9 +63,16 @@ def masuk(n):
                   content_type="application/json").json()["akses"]
 
 
-t_op, t_vr = masuk("kon_opd"), masuk("kon_verif")
+t_op, t_vr, t_ad = masuk("kon_opd"), masuk("kon_verif"), masuk("kon_adm")
 sid = list(Indikator.objects.filter(periode=periode, aspek="sid").order_by("nomor"))
 spd = list(Indikator.objects.filter(periode=periode, aspek="spd").order_by("nomor", "sub"))
+spo = list(Indikator.objects.filter(periode=periode, aspek="spo").order_by("nomor", "sub"))
+# Nilai SPO sisa uji lain (uji_alur) pada OPD ini dibersihkan supaya total SPO di bawah pasti.
+for n in NilaiSPO.objects.filter(periode=periode, opd=opd):
+    for b in n.daftar_berkas.all():
+        b.berkas.delete(save=False)
+        b.delete()
+    n.delete()
 
 inv_id = c.post("/api/inovasi", {
     "nama": "SIPADU", "urusan": "Kesehatan", "tahapan": "penerapan",
@@ -75,11 +84,18 @@ for ind in sid[:6]:
           content_type="application/json", **kepala(t_op))
 for ind in spd[:5]:
     c.put(f"/api/spd/{ind.id}", {"pilihan": 2}, content_type="application/json", **kepala(t_vr))
+for ind in spo[:5]:
+    c.put(f"/api/spo/{ind.id}", {"pilihan": 3, "tautan": "https://drive.google.com/uji"},
+          content_type="application/json", **kepala(t_ad))
 print("  data uji siap")
 
 print("\n== App.jsx dan Masuk.jsx ==")
 profil = c.get("/api/auth/saya", **kepala(t_op)).json()
-punya("profil", profil, ["id", "username", "nama", "peran", "bisa_verifikasi", "opd"])
+punya("profil", profil, ["id", "username", "nama", "peran", "bisa_verifikasi", "is_admin_opd", "bisa_kelola_spo", "opd"])
+cek("operator biasa: is_admin_opd False dan tidak bisa_kelola_spo", profil["is_admin_opd"] is False and profil["bisa_kelola_spo"] is False)
+cek("admin OPD: is_admin_opd dan bisa_kelola_spo True",
+    c.get("/api/auth/saya", **kepala(t_ad)).json()["is_admin_opd"] is True and c.get("/api/auth/saya", **kepala(t_ad)).json()["bisa_kelola_spo"] is True)
+cek("verifikator tidak bisa_kelola_spo", c.get("/api/auth/saya", **kepala(t_vr)).json()["bisa_kelola_spo"] is False)
 punya("profil.opd", profil["opd"], ["id", "kode", "nama"])
 cek("operator bukan verifikator", profil["bisa_verifikasi"] is False)
 cek("verifikator dikenali",
@@ -92,7 +108,9 @@ r = c.get("/api/statistik/ringkasan", **kepala(t_vr)).json()
 punya("ringkasan", r, ["tahun", "total_inovasi", "layak", "menunggu_verifikasi",
                        "terverifikasi", "opd_terlibat", "opd_belum_lapor",
                        "proyeksi_klaim", "proyeksi_terverifikasi",
+                       "opd", "iipd_klaim", "iipd_terverifikasi",
                        "per_tahapan", "per_bentuk"])
+cek("admin: IIPD kosong (admin melihat IID kabupaten)", r["iipd_klaim"] is None and r["iipd_terverifikasi"] is None and r["opd"] is None)
 punya("proyeksi", r["proyeksi_klaim"],
       ["jumlah_inovasi", "pembagi", "kursi_kosong", "skor_spd", "rata_kematangan",
        "skor_jumlah_inovasi", "skor_sid", "skor_total", "indeks", "kategori",
@@ -111,6 +129,28 @@ lebar = float(p["skor_spd"]) + float(p["rata_kematangan"]) + float(p["skor_jumla
 cek("komposisi tidak melampaui 250 poin", lebar <= 250, lebar)
 cek("skor_total sama dengan jumlah bloknya", abs(lebar - float(p["skor_total"])) < 0.01,
     (lebar, p["skor_total"]))
+
+print("\n== Beranda operator: IIPD OPD ==")
+ro = c.get("/api/statistik/ringkasan", **kepala(t_op)).json()
+punya("ringkasan operator", ro, ["tahun", "total_inovasi", "layak", "opd", "iipd_klaim", "iipd_terverifikasi",
+                                  "proyeksi_klaim", "proyeksi_terverifikasi", "per_tahapan", "per_bentuk"])
+punya("ringkasan.opd", ro["opd"], ["id", "kode", "nama"])
+cek("operator: IID kosong (operator melihat IIPD OPD-nya)", ro["proyeksi_klaim"] is None and ro["proyeksi_terverifikasi"] is None)
+KATEGORI_IIPD = ("Belum Berkembang", "Kurang Inovatif", "Cukup Inovatif", "Inovatif", "Sangat Inovatif")
+pi = ro["iipd_klaim"]
+punya("IIPD", pi, ["jumlah_inovasi", "pembagi", "kursi_kosong", "jumlah_inovasi_dihitung", "batas_inovasi", "sisa_slot",
+                   "skor_spd_mentah", "skor_spd_mentah_maks", "skor_spd", "rata_kematangan", "skor_jumlah_inovasi",
+                   "skor_jumlah_inovasi_maks", "skor_sipd_mentah", "skor_sipd_maks", "skor_sipd", "bobot_spd", "bobot_sipd",
+                   "indeks", "kategori"])
+cek("kategori IIPD salah satu dari lima", pi["kategori"] in KATEGORI_IIPD, pi["kategori"])
+gab = float(pi["skor_spd"]) * float(pi["bobot_spd"]) / 100 + float(pi["skor_sipd"]) * float(pi["bobot_sipd"]) / 100
+cek("indeks = skor SPD x 25,2% + skor SIPD x 74,8% (selisih pembulatan <= 0,02)", abs(gab - float(pi["indeks"])) <= 0.02, (gab, pi["indeks"]))
+cek("skor SIPD mentah = rata kematangan + skor Jumlah Inovasi", abs(float(pi["rata_kematangan"]) + float(pi["skor_jumlah_inovasi"]) - float(pi["skor_sipd_mentah"])) < 0.02)
+cek("pembagi = MAX(2, jumlah inovasi) dan kursi kosong = 2 - jumlah (min 0)",
+    pi["pembagi"] == max(2, pi["jumlah_inovasi"]) and pi["kursi_kosong"] == max(0, 2 - pi["jumlah_inovasi"]), (pi["pembagi"], pi["kursi_kosong"]))
+cek("SPO tertata: 5 baris x skor 3 = 15 dari 24", float(pi["skor_spd_mentah"]) == 15.0 and float(pi["skor_spd_mentah_maks"]) == 24.0,
+    (pi["skor_spd_mentah"], pi["skor_spd_mentah_maks"]))
+cek("skor SIPD tidak melampaui 187 dan skor SPO tidak melampaui 24", float(pi["skor_sipd_mentah"]) <= 187 and float(pi["skor_spd_mentah"]) <= 24)
 
 print("\n== DaftarInovasi.jsx ==")
 daftar = c.get("/api/inovasi", **kepala(t_op)).json()
@@ -143,11 +183,14 @@ punya("detail", d,
        "anggaran", "pic_nama", "inisiator", "tahapan", "jenis", "bentuk", "urusan"])
 punya("baris bukti", d["bukti"][0],
       ["indikator_id", "kode", "nomor", "variabel", "nama_indikator", "bobot", "wajib",
-       "parameter_1", "parameter_2", "parameter_3", "pilihan", "basis_ukur", "skor",
+       "parameter_1", "parameter_2", "parameter_3", "panduan", "pilihan", "basis_ukur", "skor",
        "skor_maks", "catatan", "tautan", "berkas", "verifikasi",
        "catatan_verifikator"])
 cek("berkas adalah daftar", isinstance(d["bukti"][0]["berkas"], list))
 cek("20 baris bukti", len(d["bukti"]) == 20, len(d["bukti"]))
+cek("nomor indikator SIPD 1 s.d. 20 dan 5 di antaranya mandatori (1, 2, 17, 18, 20)",
+    [b["nomor"] for b in d["bukti"]] == list(range(1, 21)) and [b["nomor"] for b in d["bukti"] if b["wajib"]] == [1, 2, 17, 18, 20])
+cek("tiap baris bukti memuat bukti dukung yang diminta", all(b["panduan"] for b in d["bukti"]))
 cek("bobot bukan nol", all(float(b["bobot"]) > 0 for b in d["bukti"]))
 cek("skor_maks = bobot x 3",
     all(abs(float(b["skor_maks"]) - float(b["bobot"]) * 3) < 0.01 for b in d["bukti"]))
@@ -161,7 +204,7 @@ cek("wajib_belum_terisi daftar teks",
 # Rusuk lontar memerlukan bobot yang benar-benar berbeda.
 bobot = {float(b["bobot"]) for b in d["bukti"]}
 cek("bobot beragam sehingga lebar ruas berbeda", len(bobot) >= 4, sorted(bobot))
-video = next(b for b in d["bukti"] if b["nomor"] == 35)
+video = next(b for b in d["bukti"] if b["nomor"] == 20)
 cek("ruas Video paling lebar", float(video["bobot"]) == max(bobot), video["bobot"])
 
 print("\n== IndikatorSPD.jsx ==")
@@ -176,11 +219,30 @@ cek("3 variabel untuk pengelompokan", len({b["variabel"] for b in s}) == 3,
     {b["variabel"] for b in s})
 cek("total SPD tidak melebihi 63", sum(float(b["skor"]) for b in s) <= 63)
 
+print("\n== SPO (Satuan Perangkat Daerah, IIPD): halaman admin OPD ==")
+so = c.get("/api/spo", **kepala(t_ad)).json()
+punya("baris SPO", so[0], ["indikator_id", "kode", "variabel", "nama", "bobot", "parameter_1", "parameter_2", "parameter_3",
+                           "parameter_4", "panduan", "pilihan", "skor", "skor_maks", "keterangan", "tautan", "berkas"])
+cek("SPO tidak membawa penanda mandatori", "wajib" not in so[0])
+cek("6 baris SPO, satu variabel", len(so) == 6 and len({b["variabel"] for b in so}) == 1, len(so))
+cek("skor_maks tiap baris SPO = bobot x 4", all(abs(float(b["skor_maks"]) - float(b["bobot"]) * 4) < 0.01 for b in so))
+cek("total SPO tidak melebihi 24", sum(float(b["skor"]) for b in so) <= 24)
+cek("total SPO terhitung dari 5 baris x skor 3 (bukti tautan) = 15", sum(float(b["skor"]) for b in so) == 15.0, sum(float(b["skor"]) for b in so))
+cek("operator biasa tidak melihat SPO", c.get("/api/spo", **kepala(t_op)).status_code == 403)
+ind_all = c.get("/api/indikator", **kepala(t_op)).json()
+punya("baris indikator", ind_all[0], ["id", "kode", "aspek", "nomor", "variabel", "nama", "bobot", "wajib", "parameter_1",
+                                       "parameter_2", "parameter_3", "parameter_4", "panduan"]) if ind_all and "aspek" in ind_all[0] else None
+cek("daftar indikator memuat 20 SPD + 6 SPO + 20 SID", len(ind_all) == 46, len(ind_all))
+ak = c.get("/api/akun-opd", **kepala(t_vr)).json()
+punya("baris akun OPD", ak[0], ["id", "username", "nama", "opd", "nip", "telepon", "is_active", "is_admin_opd"])
+cek("akun admin OPD terdaftar sebagai admin OPD", next(a for a in ak if a["username"] == "kon_adm")["is_admin_opd"] is True)
+
 print("\n== RekapOPD.jsx ==")
 rek = c.get("/api/statistik/opd", **kepala(t_vr)).json()
 punya("baris rekap", rek[0],
       ["opd", "jumlah", "terverifikasi", "layak", "rata_skor_klaim",
-       "rata_skor_terverifikasi"])
+       "rata_skor_terverifikasi", "jumlah_penerapan", "skor_spd", "iipd_klaim", "iipd_terverifikasi", "kategori"])
+cek("kategori rekap salah satu dari lima kategori IIPD", all(x["kategori"] in KATEGORI_IIPD for x in rek))
 punya("rekap.opd", rek[0]["opd"], ["id", "kode", "nama"])
 
 print("\n== FormInovasi.jsx ==")

@@ -19,12 +19,13 @@ from ninja.files import UploadedFile
 from ninja.security import HttpBearer
 
 from . import esa_office, iga
-from .models import (OPD, BerkasSID, BerkasSPD, Indikator, Inovasi, LogAktivitas, NilaiSID,
-                     NilaiSPD, Periode, User)
+from .models import (OPD, BerkasSID, BerkasSPD, BerkasSPO, Indikator, Inovasi, LogAktivitas,
+                     NilaiSID, NilaiSPD, NilaiSPO, Periode, User)
 from .rekap_docx import ItemRekap, buat_rekap_docx
 from .schemas import (
-    AkunOPDIn, AkunOPDOut, BuktiIn, BuktiOut, EksporInovasiIn, HitunganOut, IndikatorOut,
-    InovasiDetail, InovasiIn, InovasiRingkas, MasukIn, NilaiSPDIn, NilaiSPDOut, OPDRingkas,
+    AdminOpdIn, AkunOPDIn, AkunOPDOut, BuktiIn, BuktiOut, EksporInovasiIn, HitunganOut, IndikatorOut,
+    InovasiDetail, InovasiIn, InovasiRingkas, MasukIn, NilaiSPDIn, NilaiSPDOut, NilaiSPOIn,
+    NilaiSPOOut, OPDRingkas,
     OpsiMasukOut, PeriodeOut, PesanOut, ProfilOut, RekapOPDOut, ResetSandiIn, RingkasanOut,
     TiketIn, TokenOut, VerifikasiBuktiIn, VerifikasiInovasiIn,
 )
@@ -71,6 +72,15 @@ api = NinjaAPI(title="SANDO Rote Ndao", version="1.0", auth=AuthBearer(), urls_n
 def wajib_verifikator(request):
     if not request.user.bisa_verifikasi:
         raise HttpError(403, "Hanya verifikator yang boleh melakukan tindakan ini.")
+
+
+def wajib_admin_opd(request) -> OPD:
+    """Hanya operator yang ditunjuk sebagai admin OPD-nya (is_admin_opd) yang boleh mengisi
+    Satuan Perangkat Daerah (SPO). Mengembalikan OPD-nya: OPD tidak pernah diterima dari
+    klien, jadi admin OPD tidak bisa menyentuh OPD lain."""
+    if not request.user.bisa_kelola_spo:
+        raise HttpError(403, "Hanya admin OPD yang boleh mengelola Satuan Perangkat Daerah.")
+    return request.user.opd
 
 
 def periode_aktif() -> Periode:
@@ -186,6 +196,7 @@ def saya(request):
     return {
         "id": u.id, "username": u.username, "nama": u.get_full_name() or u.username,
         "peran": u.peran, "bisa_verifikasi": u.bisa_verifikasi,
+        "is_admin_opd": u.is_admin_opd, "bisa_kelola_spo": u.bisa_kelola_spo,
         "opd": u.opd and {"id": u.opd.id, "kode": u.opd.kode, "nama": u.opd.nama},
     }
 
@@ -218,6 +229,7 @@ def akun_ringkas(u: User) -> dict:
         "id": u.id, "username": u.username, "nama": u.get_full_name() or u.username,
         "opd": {"id": u.opd.id, "kode": u.opd.kode, "nama": u.opd.nama},
         "nip": u.nip, "telepon": u.telepon, "is_active": u.is_active,
+        "is_admin_opd": u.is_admin_opd,
     }
 
 
@@ -251,11 +263,25 @@ def buat_akun_opd(request, data: AkunOPDIn):
         raise HttpError(400, "Username sudah dipakai.")
     validasi_sandi(data.password)
     user = User(username=data.username, peran=User.OPERATOR, opd=opd,
-               first_name=data.nama_depan, nip=data.nip, telepon=data.telepon)
+               first_name=data.nama_depan, nip=data.nip, telepon=data.telepon,
+               is_admin_opd=data.is_admin_opd)
     user.set_password(data.password)
     user.save()
     LogAktivitas.catat(request.user, "buat akun operator", user.id, f"{user.username} ({opd.kode})")
     return 201, akun_ringkas(user)
+
+
+@api.post("/akun-opd/{user_id}/admin-opd", response=AkunOPDOut)
+def atur_admin_opd(request, user_id: int, data: AdminOpdIn):
+    """Menunjuk atau mencabut admin OPD. Berlaku juga untuk akun yang dibuat otomatis lewat
+    SSO Esa Office: semua ASN bisa masuk, tetapi hanya yang ditunjuk yang boleh mengisi SPO."""
+    wajib_verifikator(request)
+    user = get_object_or_404(User, id=user_id, peran=User.OPERATOR)
+    user.is_admin_opd = data.is_admin_opd
+    user.save(update_fields=["is_admin_opd"])
+    LogAktivitas.catat(request.user, "atur admin OPD", user.id,
+                       f"{user.username}: {'ya' if data.is_admin_opd else 'tidak'}")
+    return akun_ringkas(user)
 
 
 @api.post("/akun-opd/{user_id}/nonaktifkan", response=PesanOut)
@@ -304,10 +330,10 @@ def daftar_berkas(n) -> list:
 
 
 def parameter_indikator(ind: Indikator, n) -> tuple:
-    """Indikator 33 (Kemanfaatan Inovasi) punya 6 basis ukur alternatif
-    (Lampiran II butir 33 a-f), masing-masing dengan ambang parameter 1-3
-    sendiri. Basis default "a" ditampilkan sebelum OPD memilih basisnya."""
-    if ind.nomor == 33:
+    """Indikator Kemanfaatan Inovasi (nomor 18; 33 di Lampiran II IID) punya 6 basis ukur
+    alternatif butir a-f, masing-masing dengan ambang parameter 1-3 sendiri. Basis
+    default "a" ditampilkan sebelum OPD memilih basisnya."""
+    if ind.nomor == iga.NOMOR_KEMANFAATAN:
         basis = (n.basis_ukur if n else "") or "a"
         return iga.PARAMETER_KEMANFAATAN.get(basis, iga.PARAMETER_KEMANFAATAN["a"])
     return ind.parameter_1, ind.parameter_2, ind.parameter_3
@@ -320,6 +346,7 @@ def baris_nilai(ind: Indikator, n) -> dict:
         "variabel": ind.variabel, "nama_indikator": ind.nama,
         "bobot": ind.bobot, "wajib": ind.wajib,
         "parameter_1": p1, "parameter_2": p2, "parameter_3": p3,
+        "panduan": ind.panduan,
         "pilihan": n.pilihan if n else 0,
         "basis_ukur": n.basis_ukur if n else "",
         "skor": n.skor if n else Decimal("0"),
@@ -572,10 +599,11 @@ def ubah_nilai(request, inovasi_id: int, indikator_id: int, data: BuktiIn):
                             aspek=Indikator.SID)
     if not 0 <= data.pilihan <= 3:
         raise HttpError(400, "Pilihan parameter harus 0 sampai 3.")
-    if ind.nomor == 33 and data.pilihan > 0 and data.basis_ukur not in dict(iga.BASIS_KEMANFAATAN):
+    if (ind.nomor == iga.NOMOR_KEMANFAATAN and data.pilihan > 0
+            and data.basis_ukur not in dict(iga.BASIS_KEMANFAATAN)):
         raise HttpError(
             400,
-            "Indikator 33 (Kemanfaatan Inovasi) wajib memilih satu basis ukur "
+            f"Indikator {iga.NOMOR_KEMANFAATAN} (Kemanfaatan Inovasi) wajib memilih satu basis ukur "
             "(a-f) dulu -- tiap basis punya ambang parameter yang berbeda.",
         )
 
@@ -708,6 +736,79 @@ def hapus_berkas_spd(request, indikator_id: int, berkas_id: int):
     return {"pesan": "Berkas dihapus."}
 
 
+# ---------------- Satuan Perangkat Daerah (SPO, IIPD) per OPD ----------------
+# Juknis IIPD Bab VIII: 6 indikator ekosistem, skor 0-4. Diisi admin OPD (operator dengan
+# is_admin_opd) untuk OPD-nya sendiri. OPD tidak pernah dikirim klien: selalu OPD akun.
+
+@api.get("/spo", response=List[NilaiSPOOut])
+def daftar_spo(request):
+    opd = wajib_admin_opd(request)
+    p = periode_aktif()
+    ada = {n.indikator_id: n
+           for n in p.nilai_spo.filter(opd=opd).select_related("indikator")
+           .prefetch_related("daftar_berkas")}
+    keluar = []
+    for ind in p.indikator.filter(aspek=Indikator.SPO, aktif=True):
+        n = ada.get(ind.id)
+        keluar.append({
+            "indikator_id": ind.id, "kode": ind.kode, "variabel": ind.variabel,
+            "nama": ind.nama, "bobot": ind.bobot,
+            "parameter_1": ind.parameter_1, "parameter_2": ind.parameter_2,
+            "parameter_3": ind.parameter_3, "parameter_4": ind.parameter_4,
+            "panduan": ind.panduan,
+            "pilihan": n.pilihan if n else 0,
+            "skor": n.skor if n else Decimal("0"), "skor_maks": ind.skor_maks,
+            "keterangan": n.keterangan if n else "", "tautan": n.tautan if n else "",
+            "berkas": daftar_berkas(n),
+        })
+    return keluar
+
+
+@api.put("/spo/{indikator_id}", response=PesanOut)
+def ubah_spo(request, indikator_id: int, data: NilaiSPOIn):
+    opd = wajib_admin_opd(request)
+    p = periode_aktif()
+    ind = get_object_or_404(Indikator, id=indikator_id, periode=p, aspek=Indikator.SPO)
+    if not 0 <= data.pilihan <= iga.PARAMETER_MAKS_SPO:
+        raise HttpError(400, f"Skor harus 0 sampai {iga.PARAMETER_MAKS_SPO}.")
+    n, _ = NilaiSPO.objects.get_or_create(periode=p, opd=opd, indikator=ind)
+    n.pilihan, n.keterangan, n.tautan = data.pilihan, data.keterangan, data.tautan
+    n.diperbarui_oleh = request.user
+    n.save()
+    LogAktivitas.catat(request.user, "ubah nilai SPO", f"{opd.kode}/{ind.kode}", ind.nama)
+    return {"pesan": f"Indikator {ind.kode} tersimpan."}
+
+
+@api.post("/spo/{indikator_id}/berkas", response=PesanOut)
+def unggah_berkas_spo(request, indikator_id: int, berkas: UploadedFile = File(...)):
+    opd = wajib_admin_opd(request)
+    if berkas.size > MAKS_BERKAS:
+        raise HttpError(413, "Ukuran berkas melebihi 1 MB. Kecilkan dulu atau kirim tautan.")
+    pastikan_ekstensi_diizinkan(berkas.name, iga.EKSTENSI_SPO, "indikator SPO")
+    p = periode_aktif()
+    ind = get_object_or_404(Indikator, id=indikator_id, periode=p, aspek=Indikator.SPO)
+    n, _ = NilaiSPO.objects.get_or_create(periode=p, opd=opd, indikator=ind)
+    BerkasSPO.objects.create(nilai=n, berkas=berkas, nama_asli=berkas.name,
+                             diunggah_oleh=request.user)
+    n.diperbarui_oleh = request.user
+    n.save(update_fields=["diperbarui_oleh", "diperbarui_pada"])
+    LogAktivitas.catat(request.user, "unggah bukti SPO", f"{opd.kode}/{ind.kode}", ind.nama)
+    return {"pesan": "Berkas tersimpan."}
+
+
+@api.delete("/spo/{indikator_id}/berkas/{berkas_id}", response=PesanOut)
+def hapus_berkas_spo(request, indikator_id: int, berkas_id: int):
+    opd = wajib_admin_opd(request)
+    p = periode_aktif()
+    ind = get_object_or_404(Indikator, id=indikator_id, periode=p, aspek=Indikator.SPO)
+    b = get_object_or_404(BerkasSPO, id=berkas_id, nilai__indikator=ind,
+                          nilai__periode=p, nilai__opd=opd)
+    b.berkas.delete(save=False)
+    b.delete()
+    LogAktivitas.catat(request.user, "hapus bukti SPO", f"{opd.kode}/{ind.kode}", ind.nama)
+    return {"pesan": "Berkas dihapus."}
+
+
 # ------------------------------ statistik ------------------------------
 
 def hitung_skor_spd(periode) -> Decimal:
@@ -719,47 +820,86 @@ def urusan_yandas_terisi(daftar) -> list:
     return [u for u in iga.URUSAN_YANDAS if u.lower() in dipakai]
 
 
-def proyeksi(periode, daftar, terverifikasi: bool, user) -> dict:
-    """Proyeksi indeks. Bila terverifikasi, hanya nilai yang sudah disetujui
-    verifikator dan inovasi yang lolos syarat kelayakan yang dihitung.
-
-    Akun Admin/Verifikator (user.bisa_verifikasi) melihat proyeksi penuh
-    Lampiran I -- termasuk SPD daerah dan syarat sebaran urusan wajib
-    pelayanan dasar -- atas seluruh inovasi yang terlihat baginya.
-
-    Akun Perangkat Daerah (operator OPD) tidak mengisi SPD dan daftarnya
-    (lihat inovasi_terlihat) sudah terbatas pada inovasi milik OPD-nya
-    sendiri, sehingga memakai rumus khusus Perangkat Daerah: tanpa SPD dan
-    tanpa syarat urusan wajib pelayanan dasar (lihat iga.hitung_indeks_pd).
-    IIPD juga hanya menghitung inovasi yang sudah di tahap Penerapan --
-    inovasi yang masih Inisiatif atau Uji Coba belum ikut dihitung.
-    """
+def proyeksi(periode, daftar, terverifikasi: bool) -> dict:
+    """Proyeksi IID kabupaten (akun Admin/Verifikator). Bila terverifikasi, hanya nilai yang
+    sudah disetujui verifikator dan inovasi yang lolos syarat kelayakan yang dihitung.
+    Rumus Lampiran I penuh: SPD daerah, pembagi MAX(pembagi minimal, n), dan syarat
+    sebaran urusan wajib pelayanan dasar atas seluruh inovasi."""
     dipakai = [i for i in daftar if i.layak] if terverifikasi else list(daftar)
-    if user.bisa_verifikasi:
-        skor = [i.skor_terverifikasi if terverifikasi else i.skor_klaim for i in dipakai]
-        terisi = urusan_yandas_terisi(dipakai)
-        hasil = iga.hitung_indeks(hitung_skor_spd(periode), skor, len(terisi))
-        hasil["skor_spd_maks"] = iga.MAKS_SPD
-        hasil["yandas_terisi"] = terisi
-        hasil["yandas_kosong"] = [u for u in iga.URUSAN_YANDAS if u not in terisi]
+    skor = [i.skor_terverifikasi if terverifikasi else i.skor_klaim for i in dipakai]
+    terisi = urusan_yandas_terisi(dipakai)
+    hasil = iga.hitung_indeks(hitung_skor_spd(periode), skor, len(terisi))
+    hasil["skor_spd_maks"] = iga.MAKS_SPD
+    hasil["yandas_terisi"] = terisi
+    hasil["yandas_kosong"] = [u for u in iga.URUSAN_YANDAS if u not in terisi]
+    return hasil
+
+
+def jumlah_nilai_spo(periode, opd=None) -> dict:
+    """OPD id -> jumlah nilai 6 indikator SPO (0-24). Satu kueri untuk semua OPD (berkas
+    di-prefetch); `opd` mempersempit ke satu OPD."""
+    qs = NilaiSPO.objects.filter(periode=periode, indikator__aktif=True)
+    if opd is not None:
+        qs = qs.filter(opd=opd)
+    hasil = {}
+    for n in qs.select_related("indikator").prefetch_related("daftar_berkas"):
+        hasil[n.opd_id] = hasil.get(n.opd_id, Decimal("0")) + n.skor
+    return hasil
+
+
+def proyeksi_iipd(jumlah_spo, daftar, terverifikasi: bool) -> dict:
+    """IIPD satu OPD (iga.hitung_iipd). Hanya inovasi tahap Penerapan yang dinilai. Klaim
+    memakai parameter pilihan OPD atas semua inovasi Penerapan; terverifikasi hanya nilai
+    yang sudah dibenarkan verifikator atas inovasi yang lolos syarat IIPD (Penerapan,
+    rancang bangun 300 kata, indikator mandatori terisi -- Inovasi.layak_iipd). IIPD tidak
+    memakai syarat umur inovasi, berbeda dari IID kabupaten (Inovasi.layak). Nilai SPO sama
+    untuk keduanya: SPO diisi admin OPD dan tidak melalui alur verifikasi."""
+    if terverifikasi:
+        dipakai = [i for i in daftar if i.layak_iipd]
     else:
-        dipakai_pd = [i for i in dipakai if i.tahapan == Inovasi.PENERAPAN]
-        skor = [i.skor_terverifikasi if terverifikasi else i.skor_klaim for i in dipakai_pd]
-        hasil = iga.hitung_indeks_pd(skor)
-        hasil["skor_spd_maks"] = None
-        hasil["yandas_terisi"] = []
-        hasil["yandas_kosong"] = []
+        dipakai = [i for i in daftar if i.tahapan == Inovasi.PENERAPAN]
+    skor = [i.skor_terverifikasi if terverifikasi else i.skor_klaim for i in dipakai]
+    return iga.hitung_iipd(jumlah_spo, skor)
+
+
+def hitung_semua_opd(periode) -> list:
+    """Proyeksi IIPD tiap OPD aktif: [{opd, daftar, klaim, terverifikasi}]."""
+    spo = jumlah_nilai_spo(periode)
+    per_opd = {}
+    for i in (Inovasi.objects.filter(periode=periode).select_related("opd", "periode")
+              .prefetch_related("nilai__indikator", "nilai__daftar_berkas")):
+        per_opd.setdefault(i.opd_id, []).append(i)
+    hasil = []
+    for opd in OPD.objects.filter(aktif=True):
+        daftar = per_opd.get(opd.id, [])
+        jml = spo.get(opd.id, Decimal("0"))
+        hasil.append({"opd": opd, "daftar": daftar,
+                      "klaim": proyeksi_iipd(jml, daftar, False),
+                      "terverifikasi": proyeksi_iipd(jml, daftar, True)})
     return hasil
 
 
 @api.get("/statistik/ringkasan", response=RingkasanOut)
 def ringkasan(request):
+    """Admin/verifikator: IID kabupaten. Operator: IIPD OPD-nya sendiri."""
     p = periode_aktif()
-    qs = list(inovasi_terlihat(request.user).filter(periode=p))
+    user = request.user
+    qs = list(inovasi_terlihat(user).filter(periode=p))
 
     def hitung(field, pilihan):
         return [{"label": label, "jumlah": sum(1 for i in qs if getattr(i, field) == kode)}
                 for kode, label in pilihan]
+
+    proyeksi_klaim = proyeksi_terverifikasi = None
+    opd = iipd_klaim = iipd_terverifikasi = None
+    if user.bisa_verifikasi:
+        proyeksi_klaim = proyeksi(p, qs, False)
+        proyeksi_terverifikasi = proyeksi(p, qs, True)
+    elif user.opd_id:
+        opd = user.opd
+        jml = jumlah_nilai_spo(p, opd).get(opd.id, Decimal("0"))
+        iipd_klaim = proyeksi_iipd(jml, qs, False)
+        iipd_terverifikasi = proyeksi_iipd(jml, qs, True)
 
     return {
         "tahun": p.tahun,
@@ -770,8 +910,11 @@ def ringkasan(request):
         "opd_terlibat": len({i.opd_id for i in qs}),
         "opd_belum_lapor": OPD.objects.filter(aktif=True).exclude(
             id__in={i.opd_id for i in qs}).count(),
-        "proyeksi_klaim": proyeksi(p, qs, False, request.user),
-        "proyeksi_terverifikasi": proyeksi(p, qs, True, request.user),
+        "proyeksi_klaim": proyeksi_klaim,
+        "proyeksi_terverifikasi": proyeksi_terverifikasi,
+        "opd": opd and {"id": opd.id, "kode": opd.kode, "nama": opd.nama},
+        "iipd_klaim": iipd_klaim,
+        "iipd_terverifikasi": iipd_terverifikasi,
         "per_tahapan": hitung("tahapan", Inovasi.TAHAPAN),
         "per_bentuk": hitung("bentuk", Inovasi.BENTUK),
     }
@@ -780,11 +923,9 @@ def ringkasan(request):
 @api.get("/statistik/opd", response=List[RekapOPDOut])
 def rekap_opd(request):
     wajib_verifikator(request)
-    p = periode_aktif()
     hasil = []
-    for opd in OPD.objects.filter(aktif=True):
-        daftar = list(Inovasi.objects.filter(periode=p, opd=opd)
-                      .prefetch_related("nilai__indikator", "nilai__daftar_berkas"))
+    for r in hitung_semua_opd(periode_aktif()):
+        opd, daftar, klaim, ver = r["opd"], r["daftar"], r["klaim"], r["terverifikasi"]
         n = len(daftar) or 1
         hasil.append({
             "opd": {"id": opd.id, "kode": opd.kode, "nama": opd.nama},
@@ -794,8 +935,13 @@ def rekap_opd(request):
             "rata_skor_klaim": round(sum((i.skor_klaim for i in daftar), Decimal("0")) / n, 1),
             "rata_skor_terverifikasi": round(
                 sum((i.skor_terverifikasi for i in daftar), Decimal("0")) / n, 1),
+            "jumlah_penerapan": sum(1 for i in daftar if i.tahapan == Inovasi.PENERAPAN),
+            "skor_spd": ver["skor_spd"],
+            "iipd_klaim": klaim["indeks"],
+            "iipd_terverifikasi": ver["indeks"],
+            "kategori": ver["kategori"],
         })
-    return sorted(hasil, key=lambda x: (-x["jumlah"], -x["rata_skor_terverifikasi"]))
+    return sorted(hasil, key=lambda x: (-x["iipd_terverifikasi"], -x["jumlah"], x["opd"]["nama"]))
 
 
 @api.get("/ekspor/iga")

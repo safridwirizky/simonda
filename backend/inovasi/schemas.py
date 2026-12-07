@@ -38,6 +38,8 @@ class ProfilOut(Schema):
     nama: str
     peran: str
     bisa_verifikasi: bool
+    is_admin_opd: bool = False
+    bisa_kelola_spo: bool = False      # operator + is_admin_opd + punya OPD
     opd: Optional[OPDRingkas] = None
 
 
@@ -50,6 +52,7 @@ class AkunOPDIn(Schema):
     opd_id: int
     nip: str = ""
     telepon: str = ""
+    is_admin_opd: bool = False
 
 
 class AkunOPDOut(Schema):
@@ -60,6 +63,11 @@ class AkunOPDOut(Schema):
     nip: str = ""
     telepon: str = ""
     is_active: bool
+    is_admin_opd: bool = False
+
+
+class AdminOpdIn(Schema):
+    is_admin_opd: bool
 
 
 class ResetSandiIn(Schema):
@@ -88,6 +96,7 @@ class IndikatorOut(Schema):
     parameter_1: str
     parameter_2: str
     parameter_3: str
+    parameter_4: str = ""
     panduan: str = ""
 
 
@@ -111,6 +120,7 @@ class BuktiOut(Schema):
     parameter_1: str
     parameter_2: str
     parameter_3: str
+    panduan: str = ""
     pilihan: int
     basis_ukur: str = ""
     skor: float
@@ -150,6 +160,31 @@ class NilaiSPDOut(Schema):
     parameter_1: str
     parameter_2: str
     parameter_3: str
+    pilihan: int
+    skor: float
+    skor_maks: float
+    keterangan: str = ""
+    tautan: str = ""
+    berkas: List[BerkasOut] = []
+
+
+class NilaiSPOIn(Schema):
+    pilihan: int            # 0-4
+    keterangan: str = ""
+    tautan: str = ""
+
+
+class NilaiSPOOut(Schema):
+    indikator_id: int
+    kode: str
+    variabel: str
+    nama: str
+    bobot: float
+    parameter_1: str
+    parameter_2: str
+    parameter_3: str
+    parameter_4: str
+    panduan: str = ""
     pilihan: int
     skor: float
     skor_maks: float
@@ -258,16 +293,10 @@ class HitunganOut(Schema):
 
 
 class ProyeksiOut(Schema):
-    """Proyeksi indeks inovasi.
+    """Proyeksi Indeks Inovasi Daerah (IID) kabupaten -- akun Admin/Verifikator.
 
-    mode "daerah": akun Admin/Verifikator, rumus Lampiran I butir XI.B penuh
-    (termasuk SPD dan syarat sebaran urusan wajib pelayanan dasar) atas
-    seluruh inovasi daerah.
-
-    mode "perangkat_daerah": akun operator OPD, rumus khusus Perangkat
-    Daerah -- tanpa SPD dan tanpa syarat urusan wajib pelayanan dasar.
-    Field skor_spd, skor_spd_maks, yandas_terpenuhi dan yandas_kurang tidak
-    berlaku dan bernilai None; yandas_terisi/yandas_kosong kosong.
+    Rumus Lampiran I butir XI.B penuh (termasuk SPD 15 indikator dan syarat sebaran
+    urusan wajib pelayanan dasar) atas seluruh inovasi daerah.
     """
     mode: str
     jumlah_inovasi: int
@@ -289,6 +318,35 @@ class ProyeksiOut(Schema):
     yandas_kosong: List[str] = []
 
 
+class ProyeksiIipdOut(Schema):
+    """Nilai Indeks Inovasi Perangkat Daerah (IIPD) satu OPD -- akun operator.
+
+    IIPD = skor_spd x bobot_spd% + skor_sipd x bobot_sipd%, skala 0-100. skor_spd berasal
+    dari 6 indikator SPO (Satuan Perangkat Daerah). Hanya inovasi tahap Penerapan yang
+    dihitung (jumlah_inovasi); rata_kematangan = jumlah skor 20 indikator / pembagi,
+    pembagi = MAX(2, jumlah_inovasi).
+    """
+    jumlah_inovasi: int             # inovasi tahap Penerapan yang ikut dihitung
+    pembagi: int                    # MAX(2, jumlah_inovasi)
+    kursi_kosong: int               # slot pembagi yang masih kosong (2 - jumlah_inovasi)
+    jumlah_inovasi_dihitung: int    # dibatasi batas_inovasi (skor Jumlah Inovasi)
+    batas_inovasi: int
+    sisa_slot: int                  # inovasi lagi sampai skor Jumlah Inovasi maksimum
+    skor_spd_mentah: float          # jumlah nilai 6 indikator SPO
+    skor_spd_mentah_maks: float
+    skor_spd: float                 # dinormalisasi 0-100
+    rata_kematangan: float          # jumlah skor 20 indikator / pembagi
+    skor_jumlah_inovasi: float
+    skor_jumlah_inovasi_maks: float
+    skor_sipd_mentah: float         # rata_kematangan + skor_jumlah_inovasi
+    skor_sipd_maks: float
+    skor_sipd: float                # dinormalisasi 0-100
+    bobot_spd: float
+    bobot_sipd: float
+    indeks: float
+    kategori: str
+
+
 class RingkasanOut(Schema):
     tahun: int
     total_inovasi: int
@@ -297,8 +355,13 @@ class RingkasanOut(Schema):
     terverifikasi: int
     opd_terlibat: int
     opd_belum_lapor: int
-    proyeksi_klaim: ProyeksiOut
-    proyeksi_terverifikasi: ProyeksiOut
+    # Admin/verifikator: IID kabupaten. Operator: kosong.
+    proyeksi_klaim: Optional[ProyeksiOut] = None
+    proyeksi_terverifikasi: Optional[ProyeksiOut] = None
+    # Operator: IIPD OPD-nya sendiri. Admin/verifikator: kosong.
+    opd: Optional[OPDRingkas] = None
+    iipd_klaim: Optional[ProyeksiIipdOut] = None
+    iipd_terverifikasi: Optional[ProyeksiIipdOut] = None
     per_tahapan: List[HitunganOut]
     per_bentuk: List[HitunganOut]
 
@@ -310,6 +373,11 @@ class RekapOPDOut(Schema):
     layak: int
     rata_skor_klaim: float
     rata_skor_terverifikasi: float
+    jumlah_penerapan: int           # inovasi tahap Penerapan (yang dihitung IIPD)
+    skor_spd: float                 # skor SPO 0-100 milik OPD
+    iipd_klaim: float
+    iipd_terverifikasi: float
+    kategori: str                   # kategori IIPD (dari nilai terverifikasi)
 
 
 class PesanOut(Schema):

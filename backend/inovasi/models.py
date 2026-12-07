@@ -50,6 +50,13 @@ class User(AbstractUser):
     # Kosong untuk akun yang hanya masuk dengan kata sandi lokal.
     identity_provider = models.CharField(max_length=40, blank=True, default="")
     external_subject = models.CharField(max_length=255, blank=True, default="")
+    # Seluruh ASN bisa masuk lewat SSO Esa Office dan otomatis menjadi operator OPD-nya.
+    # Hanya admin OPD yang boleh mengisi Satuan Perangkat Daerah (SPO) untuk OPD-nya;
+    # operator lain hanya mengelola inovasi dan melihat skor IIPD. Diatur oleh
+    # verifikator/admin (Kelola Akun) atau lewat Django Admin.
+    is_admin_opd = models.BooleanField(
+        default=False,
+        help_text="Boleh mengisi Satuan Perangkat Daerah (SPO) untuk OPD-nya sendiri.")
 
     class Meta(AbstractUser.Meta):
         constraints = [
@@ -61,6 +68,11 @@ class User(AbstractUser):
     @property
     def bisa_verifikasi(self) -> bool:
         return self.peran in (self.ADMIN, self.VERIFIKATOR)
+
+    @property
+    def bisa_kelola_spo(self) -> bool:
+        """Operator yang ditunjuk sebagai admin OPD-nya, untuk mengisi SPO OPD itu."""
+        return self.peran == self.OPERATOR and self.is_admin_opd and self.opd_id is not None
 
     def __str__(self):
         return self.get_full_name() or self.username
@@ -94,18 +106,21 @@ class Periode(models.Model):
 
 
 class Indikator(models.Model):
-    """Satu baris skor dalam Lampiran II Pedoman IGA.
+    """Satu baris skor dalam Lampiran II Pedoman IGA atau juknis IIPD.
 
-    Aspek SPD diisi sekali per tahun oleh perangkat daerah yang membidangi
-    inovasi. Aspek SID diisi ulang untuk setiap inovasi yang dilaporkan.
+    Aspek SPD (Satuan Pemerintah Daerah, IID kabupaten) diisi sekali per tahun oleh
+    perangkat daerah yang membidangi inovasi. Aspek SPO (Satuan Perangkat Daerah,
+    IIPD, skor 0-4) diisi sekali per tahun untuk setiap OPD. Aspek SID diisi ulang
+    untuk setiap inovasi yang dilaporkan.
     """
 
-    SPD, SID = "spd", "sid"
-    ASPEK = [(SPD, "Satuan Pemerintah Daerah"), (SID, "Satuan Inovasi Daerah")]
+    SPD, SPO, SID = "spd", "spo", "sid"
+    ASPEK = [(SPD, "Satuan Pemerintah Daerah"), (SPO, "Satuan Perangkat Daerah"),
+             (SID, "Satuan Inovasi Daerah")]
 
     periode = models.ForeignKey(Periode, on_delete=models.CASCADE, related_name="indikator")
     aspek = models.CharField(max_length=3, choices=ASPEK)
-    nomor = models.PositiveSmallIntegerField(help_text="1-15 untuk SPD, 16-35 untuk SID")
+    nomor = models.PositiveSmallIntegerField(help_text="1-15 untuk SPD, 1-6 untuk SPO, 1-20 untuk SID")
     sub = models.CharField(max_length=2, blank=True, help_text="a atau b bila indikator dipecah")
     variabel = models.CharField(max_length=60)
     nama = models.CharField(max_length=200)
@@ -114,12 +129,15 @@ class Indikator(models.Model):
     parameter_1 = models.CharField(max_length=250)
     parameter_2 = models.CharField(max_length=250)
     parameter_3 = models.CharField(max_length=250)
+    parameter_4 = models.CharField(
+        max_length=250, blank=True, default="",
+        help_text="Uraian skor 4. Hanya dipakai indikator SPO (skor 0-4)")
     panduan = models.TextField(blank=True, help_text="Dokumen dukung yang diminta juknis")
     aktif = models.BooleanField(default=True)
 
     class Meta:
         ordering = ["nomor", "sub"]
-        unique_together = [("periode", "nomor", "sub")]
+        unique_together = [("periode", "aspek", "nomor", "sub")]
         verbose_name_plural = "Indikator"
 
     @property
@@ -127,11 +145,17 @@ class Indikator(models.Model):
         return f"{self.nomor}{self.sub}"
 
     @property
+    def pilihan_maks(self) -> int:
+        """Skor tertinggi satu indikator: 4 untuk SPO (IIPD), 3 untuk SPD dan SID."""
+        return iga.PARAMETER_MAKS_SPO if self.aspek == self.SPO else 3
+
+    @property
     def skor_maks(self):
-        return self.bobot * 3
+        return self.bobot * self.pilihan_maks
 
     def teks_parameter(self, pilihan):
-        return {1: self.parameter_1, 2: self.parameter_2, 3: self.parameter_3}.get(pilihan, "")
+        return {1: self.parameter_1, 2: self.parameter_2, 3: self.parameter_3,
+                4: self.parameter_4}.get(pilihan, "")
 
     def __str__(self):
         return f"{self.kode}. {self.nama}"
@@ -183,6 +207,59 @@ class BerkasSPD(models.Model):
         ordering = ["diunggah_pada"]
         verbose_name = "Berkas SPD"
         verbose_name_plural = "Berkas SPD"
+
+
+class NilaiSPO(models.Model):
+    """Penilaian ekosistem inovasi satu OPD (Satuan Perangkat Daerah, IIPD).
+
+    Satu baris per OPD per indikator per periode. Skor 0-4 menurut uraian juknis IIPD.
+    Berbeda dari NilaiSPD, yang menyimpan indikator IID tingkat kabupaten.
+    """
+
+    periode = models.ForeignKey(Periode, on_delete=models.CASCADE, related_name="nilai_spo")
+    opd = models.ForeignKey(OPD, on_delete=models.PROTECT, related_name="nilai_spo")
+    indikator = models.ForeignKey(Indikator, on_delete=models.CASCADE, related_name="nilai_spo")
+    pilihan = models.PositiveSmallIntegerField(
+        default=0, validators=[MaxValueValidator(4)],
+        help_text="0 tidak ada bukti, 1-4 uraian skor terpilih")
+    keterangan = models.TextField(blank=True)
+    tautan = models.URLField(blank=True, max_length=500)
+    diperbarui_oleh = models.ForeignKey(settings.AUTH_USER_MODEL, null=True,
+                                        on_delete=models.SET_NULL, related_name="+")
+    diperbarui_pada = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [("periode", "opd", "indikator")]
+        ordering = ["opd__nama", "indikator__nomor", "indikator__sub"]
+        verbose_name = "Nilai SPO (Satuan Perangkat Daerah)"
+        verbose_name_plural = "Nilai SPO (Satuan Perangkat Daerah)"
+
+    @property
+    def skor(self):
+        """Skor terpilih belum menyumbang skor sampai ada bukti dukung -- berkas terunggah,
+        atau tautan (dipakai saat berkas lebih dari 1 MB). Klaim tanpa bukti sama sekali
+        tidak boleh terhitung. Memakai .all() (bukan .exists()) supaya hasil
+        prefetch_related terpakai saat banyak OPD dihitung sekaligus."""
+        if not self.tautan and not self.daftar_berkas.all():
+            return Decimal("0")
+        return iga.skor_baris(self.indikator.bobot, self.pilihan, iga.PARAMETER_MAKS_SPO)
+
+
+class BerkasSPO(models.Model):
+    """Satu berkas bukti dukung untuk satu indikator SPO. Banyak berkas boleh menumpuk
+    pada indikator yang sama -- unggahan baru tidak menimpa yang lama."""
+
+    nilai = models.ForeignKey(NilaiSPO, on_delete=models.CASCADE, related_name="daftar_berkas")
+    berkas = models.FileField(upload_to="spo/%Y/", validators=[FileExtensionValidator(["pdf"])])
+    nama_asli = models.CharField(max_length=255, blank=True)
+    diunggah_oleh = models.ForeignKey(settings.AUTH_USER_MODEL, null=True,
+                                      on_delete=models.SET_NULL, related_name="+")
+    diunggah_pada = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["diunggah_pada"]
+        verbose_name = "Berkas SPO"
+        verbose_name_plural = "Berkas SPO"
 
 
 class Inovasi(models.Model):
@@ -308,8 +385,9 @@ class Inovasi(models.Model):
             aspek=Indikator.SID, wajib=True, aktif=True) if not nilai.get(ind.id)]
 
     @property
-    def masalah_kelayakan(self):
-        """Syarat umur inovasi dan panjang rancang bangun, Lampiran I butir IV.B."""
+    def masalah_umur(self):
+        """Syarat umur inovasi, Lampiran I butir IV.B. Berlaku pada IID/IGA saja; IIPD tidak
+        memakai syarat umur (lihat masalah_kelayakan_iipd)."""
         pesan = []
         batas_awal, batas_akhir = date(2025, 1, 1), date(2026, 12, 31)
         if not self.mulai_penerapan:
@@ -321,15 +399,38 @@ class Inovasi(models.Model):
                          "atau inovasi ini tidak memenuhi syarat.")
         elif self.pengembangan_terbaru and not (batas_awal <= self.pengembangan_terbaru <= batas_akhir):
             pesan.append("Pengembangan terbaru di luar rentang 2025 sampai 2026.")
-
-        kata = len(self.rancang_bangun.split())
-        if kata < 300:
-            pesan.append(f"Rancang bangun baru {kata} kata, minimal 300.")
         return pesan
 
     @property
+    def masalah_rancang_bangun(self):
+        """Rancang bangun minimal 300 kata. Berlaku pada IID/IGA dan IIPD."""
+        kata = len(self.rancang_bangun.split())
+        return [f"Rancang bangun baru {kata} kata, minimal 300."] if kata < 300 else []
+
+    @property
+    def masalah_kelayakan(self):
+        """Syarat IID/IGA: umur inovasi dan panjang rancang bangun, Lampiran I butir IV.B."""
+        return self.masalah_umur + self.masalah_rancang_bangun
+
+    @property
     def layak(self) -> bool:
+        """Layak IID/IGA: syarat umur, 300 kata, dan indikator mandatori terisi."""
         return not self.masalah_kelayakan and not self.wajib_belum_terisi
+
+    @property
+    def masalah_kelayakan_iipd(self):
+        """Syarat inovasi yang dihitung pada IIPD terverifikasi: tahap Penerapan dan rancang
+        bangun 300 kata. IIPD tidak memakai syarat umur inovasi."""
+        pesan = []
+        if self.tahapan != self.PENERAPAN:
+            pesan.append(f"Tahap masih {self.get_tahapan_display()}; IIPD hanya menilai tahap Penerapan.")
+        return pesan + self.masalah_rancang_bangun
+
+    @property
+    def layak_iipd(self) -> bool:
+        """Dihitung pada IIPD terverifikasi: tahap Penerapan, 300 kata, dan indikator
+        mandatori terisi. Tanpa syarat umur inovasi."""
+        return not self.masalah_kelayakan_iipd and not self.wajib_belum_terisi
 
     def __str__(self):
         return self.nama

@@ -865,6 +865,12 @@ def sinkronkan_akun(identitas: IdentitasEsa, *, _ulang: bool = False) -> User:
         catatan_opd = f"{user.opd.kode if user.opd_id else '-'} -> {opd.kode}"
         user.opd = opd
         ubah.append("opd")
+        if user.is_admin_opd:
+            # Hak admin OPD melekat pada OPD lama. ASN yang dimutasi tidak otomatis menjadi
+            # admin OPD barunya: verifikator harus menunjuknya lagi di SANDO.
+            user.is_admin_opd = False
+            ubah.append("is_admin_opd")
+            catatan_opd += " (hak admin OPD dicabut)"
     if ubah:
         try:
             with transaction.atomic():

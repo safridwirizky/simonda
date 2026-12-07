@@ -98,19 +98,22 @@ class Command(BaseCommand):
             periode.save()
 
         dibuat = 0
-        for aspek, daftar in ((Indikator.SPD, iga.SPD), (Indikator.SID, iga.SID)):
+        for aspek, daftar in ((Indikator.SPD, iga.SPD), (Indikator.SPO, iga.SPO),
+                              (Indikator.SID, iga.SID)):
             for nomor, sub, variabel, nama, bobot, wajib, params in daftar:
                 Indikator.objects.update_or_create(
-                    periode=periode, nomor=nomor, sub=sub,
-                    defaults={"aspek": aspek, "variabel": variabel, "nama": nama,
+                    periode=periode, aspek=aspek, nomor=nomor, sub=sub,
+                    defaults={"variabel": variabel, "nama": nama,
                               "bobot": bobot, "wajib": wajib, "aktif": True,
                               "parameter_1": params[0], "parameter_2": params[1],
-                              "parameter_3": params[2]},
+                              "parameter_3": params[2],
+                              "parameter_4": params[3] if len(params) > 3 else "",
+                              "panduan": iga.panduan(aspek, nomor)},
                 )
                 dibuat += 1
         self.stdout.write(self.style.SUCCESS(
             f"Periode {tahun} aktif. {dibuat} baris indikator dimuat "
-            f"({len(iga.SPD)} SPD + {len(iga.SID)} SID)."))
+            f"({len(iga.SPD)} SPD + {len(iga.SPO)} SPO + {len(iga.SID)} SID)."))
 
         if not User.objects.filter(username=nama_admin).exists():
             sandi = secrets.token_urlsafe(12)
@@ -126,6 +129,7 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.SUCCESS(
             "Selesai. Ganti sandi akun operator lewat menu Kelola Akun (verifikator) atau /admin/.\n"
-            f"Ingat: laporkan minimal {periode.pembagi_minimal} inovasi dan minimal "
-            f"{periode.min_urusan_yandas} dari 6 urusan wajib pelayanan dasar."
+            f"Ingat (IID kabupaten): laporkan minimal {periode.pembagi_minimal} inovasi dan minimal "
+            f"{periode.min_urusan_yandas} dari 6 urusan wajib pelayanan dasar. "
+            "Untuk IIPD per OPD, tunjuk admin OPD (Kelola Akun) agar bisa mengisi Satuan Perangkat Daerah."
         ))

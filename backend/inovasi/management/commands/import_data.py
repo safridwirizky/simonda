@@ -159,7 +159,7 @@ def tentukan_pilihan(indikator: Indikator, informasi: str, basis: str = "") -> t
     teks = (informasi or "").strip()
     if not teks or teks == "-" or teks.replace(".", "").isdigit():
         return 0, 0.0
-    if indikator.nomor == 33:
+    if indikator.nomor == iga.NOMOR_KEMANFAATAN:
         params = iga.PARAMETER_KEMANFAATAN.get(basis or "a", iga.PARAMETER_KEMANFAATAN["a"])
     else:
         params = (indikator.parameter_1, indikator.parameter_2, indikator.parameter_3)
@@ -364,7 +364,7 @@ def extract_baris_indikator(pdf) -> list:
     return baris
 
 
-# Enam baris "basis ukur" indikator 33 (Lampiran II butir 33 a-f) muncul di
+# Enam baris "basis ukur" indikator Kemanfaatan (nomor 33 di laporan IGA, 18 di SANDO; butir a-f) muncul di
 # laporan sebagai baris tabel tersendiri dengan kalimat panjang pada kolom
 # "Indikator SID", bukan sebagai nama indikator biasa -- dikenali lewat kata
 # kunci, bukan posisi, supaya tidak bergantung urutan baris di laporan.
@@ -383,7 +383,7 @@ AMBANG_NAMA = 0.55
 def cocokkan_baris(baris_list: list, indikator_sid: list) -> tuple:
     """-> (dict indikator_id -> {indikator, informasi, bukti, basis, skor_nama},
     list baris yang tidak berhasil dicocokkan ke indikator manapun)."""
-    ind33 = next((i for i in indikator_sid if i.nomor == 33), None)
+    ind33 = next((i for i in indikator_sid if i.nomor == iga.NOMOR_KEMANFAATAN), None)
     hasil, tak_cocok, kandidat_33 = {}, [], []
 
     for b in baris_list:

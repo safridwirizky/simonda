@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-from .models import (OPD, Indikator, Inovasi, LogAktivitas, NilaiSID, NilaiSPD,
+from .models import (OPD, Indikator, Inovasi, LogAktivitas, NilaiSID, NilaiSPD, NilaiSPO,
                      Periode, User)
 
 
@@ -14,10 +14,10 @@ class OPDAdmin(admin.ModelAdmin):
 
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
-    list_display = ("username", "get_full_name", "peran", "opd", "is_active")
-    list_filter = ("peran", "opd", "is_active")
+    list_display = ("username", "get_full_name", "peran", "opd", "is_admin_opd", "is_active")
+    list_filter = ("peran", "opd", "is_admin_opd", "is_active")
     fieldsets = BaseUserAdmin.fieldsets + (
-        ("Data SANDO", {"fields": ("peran", "opd", "nip", "telepon")}),
+        ("Data SANDO", {"fields": ("peran", "opd", "is_admin_opd", "nip", "telepon")}),
         ("Identitas Esa Office", {
             "fields": ("identity_provider", "external_subject"),
             "description": "Diisi otomatis saat pengguna masuk lewat Esa Office. Kosongkan kedua kolom "
@@ -25,7 +25,7 @@ class UserAdmin(BaseUserAdmin):
         }),
     )
     add_fieldsets = BaseUserAdmin.add_fieldsets + (
-        ("Data SANDO", {"fields": ("peran", "opd", "nip", "telepon")}),
+        ("Data SANDO", {"fields": ("peran", "opd", "is_admin_opd", "nip", "telepon")}),
     )
 
 
@@ -52,6 +52,12 @@ class NilaiSIDInline(admin.TabularInline):
 class NilaiSPDAdmin(admin.ModelAdmin):
     list_display = ("periode", "indikator", "pilihan", "skor")
     list_filter = ("periode",)
+
+
+@admin.register(NilaiSPO)
+class NilaiSPOAdmin(admin.ModelAdmin):
+    list_display = ("periode", "opd", "indikator", "pilihan", "skor")
+    list_filter = ("periode", "opd")
 
 
 @admin.register(Inovasi)

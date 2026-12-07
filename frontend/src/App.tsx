@@ -6,6 +6,7 @@ import {
   InovasiDetail,
   OPD,
   NilaiSPD,
+  NilaiSPO,
   RekapOPD,
   AkunOPD,
 } from './types';
@@ -29,9 +30,14 @@ import {
   deleteBerkasBukti,
   verifyNilaiBukti,
   fetchSpdData,
+  fetchSpoData,
   updateSpd,
   uploadBerkasSpd,
   deleteBerkasSpd,
+  updateSpo,
+  uploadBerkasSpo,
+  deleteBerkasSpo,
+  aturAdminOpd,
   fetchRekapOpd,
   fetchOpdList,
   exportIgaCsv,
@@ -47,6 +53,8 @@ import { DashboardView } from './components/DashboardView';
 import { InovasiListView } from './components/InovasiListView';
 import { InovasiDetailView } from './components/InovasiDetailView';
 import { SPDView } from './components/SPDView';
+import { SPOView } from './components/SPOView';
+import { DashboardIipdView } from './components/DashboardIipdView';
 import { RekapOPDView } from './components/RekapOPDView';
 import { KelolaAkunView } from './components/KelolaAkunView';
 import { MonitoringView } from './components/MonitoringView';
@@ -55,13 +63,15 @@ import { LoginModal } from './components/LoginModal';
 
 export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'inovasi' | 'spd' | 'rekap' | 'akun' | 'monitoring'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'inovasi' | 'spd' | 'spo' | 'rekap' | 'akun' | 'monitoring'>('dashboard');
 
   // Main state collections
   const [stats, setStats] = useState<RingkasanStatistik | null>(null);
   const [inovasiList, setInovasiList] = useState<InovasiRingkas[]>([]);
   const [opdList, setOpdList] = useState<OPD[]>([]);
   const [spdData, setSpdData] = useState<NilaiSPD[] | null>(null);
+  // Satuan Perangkat Daerah (IIPD) milik OPD akun; hanya dimuat untuk admin OPD.
+  const [spoData, setSpoData] = useState<NilaiSPO[] | null>(null);
   const [rekapList, setRekapList] = useState<RekapOPD[]>([]);
   const [akunList, setAkunList] = useState<AkunOPD[]>([]);
 
@@ -92,6 +102,7 @@ export default function App() {
         setInovasiList([]);
         setOpdList([]);
         setSpdData(null);
+        setSpoData(null);
         setRekapList([]);
         setAkunList([]);
         return;
@@ -117,6 +128,7 @@ export default function App() {
         setRekapList([]);
         setAkunList([]);
       }
+      setSpoData(uProfile.bisa_kelola_spo ? await fetchSpoData() : null);
     } catch (e) {
       console.error('Failed loading initial data', e);
     } finally {
@@ -286,6 +298,25 @@ export default function App() {
 
   // SPD Handlers. Django tidak punya alur klaim/verifikasi terpisah untuk SPD
   // (hanya verifikator yang boleh mengubahnya sama sekali), jadi cukup satu aksi simpan.
+  // SPO (Satuan Perangkat Daerah, IIPD): OPD selalu OPD akun; server menolak selain admin OPD.
+  const handleUpdateSpo = async (
+    indikatorId: number,
+    data: { pilihan: number; keterangan?: string; tautan?: string }
+  ) => {
+    await updateSpo(indikatorId, data);
+    await loadInitialData();
+  };
+
+  const handleUploadBerkasSpo = async (indikatorId: number, file: File) => {
+    await uploadBerkasSpo(indikatorId, file);
+    await loadInitialData();
+  };
+
+  const handleDeleteBerkasSpo = async (indikatorId: number, berkasId: number) => {
+    await deleteBerkasSpo(indikatorId, berkasId);
+    await loadInitialData();
+  };
+
   const handleUpdateSpd = async (
     indikatorId: number,
     data: { pilihan: number; keterangan?: string; tautan?: string }
@@ -321,8 +352,16 @@ export default function App() {
     opd_id: number;
     nip?: string;
     telepon?: string;
+    is_admin_opd?: boolean;
   }) => {
     await createAkunOpd(data);
+    await loadInitialData();
+  };
+
+  // Menunjuk/mencabut admin OPD (boleh mengisi SPO OPD-nya). Semua ASN bisa masuk lewat SSO Esa
+  // Office, tetapi hanya akun yang ditunjuk di sini yang melihat halaman Satuan Perangkat Daerah.
+  const handleAturAdminOpd = async (id: number, isAdminOpd: boolean) => {
+    await aturAdminOpd(id, isAdminOpd);
     await loadInitialData();
   };
 
@@ -411,16 +450,30 @@ export default function App() {
             onVerifyNilai={handleVerifyNilai}
           />
         ) : activeTab === 'dashboard' ? (
-          <DashboardView
-            stats={stats}
-            user={user}
-            onOpenNewInovasi={() => {
-              setEditingInovasi(null);
-              setShowFormModal(true);
-            }}
-            onNavigateTab={(tab) => setActiveTab(tab)}
-            onExportCsv={handleExportCsv}
-          />
+          user?.bisa_verifikasi ? (
+            // Admin/verifikator: skor IID Kabupaten Rote Ndao
+            <DashboardView
+              stats={stats}
+              user={user}
+              onOpenNewInovasi={() => {
+                setEditingInovasi(null);
+                setShowFormModal(true);
+              }}
+              onNavigateTab={(tab) => setActiveTab(tab)}
+              onExportCsv={handleExportCsv}
+            />
+          ) : (
+            // Operator: nilai IIPD OPD-nya sendiri
+            <DashboardIipdView
+              stats={stats}
+              user={user}
+              onOpenNewInovasi={() => {
+                setEditingInovasi(null);
+                setShowFormModal(true);
+              }}
+              onNavigateTab={(tab) => setActiveTab(tab)}
+            />
+          )
         ) : activeTab === 'inovasi' ? (
           <InovasiListView
             inovasiList={inovasiList}
@@ -438,6 +491,14 @@ export default function App() {
             onUpdateSpd={handleUpdateSpd}
             onUploadBerkas={handleUploadBerkasSpd}
             onDeleteBerkas={handleDeleteBerkasSpd}
+          />
+        ) : activeTab === 'spo' && user?.bisa_kelola_spo ? (
+          <SPOView
+            spoData={spoData}
+            namaOpd={user.opd?.nama ?? ''}
+            onUpdateSpo={handleUpdateSpo}
+            onUploadBerkas={handleUploadBerkasSpo}
+            onDeleteBerkas={handleDeleteBerkasSpo}
           />
         ) : activeTab === 'rekap' ? (
           <RekapOPDView
@@ -465,6 +526,7 @@ export default function App() {
             onNonaktifkan={handleNonaktifkanAkun}
             onAktifkan={handleAktifkanAkun}
             onResetSandi={handleResetSandi}
+            onAturAdminOpd={handleAturAdminOpd}
           />
         ) : null}
 
@@ -477,7 +539,7 @@ export default function App() {
             <span className="font-bold text-white">SANDO Rote Ndao</span>
             <span>&bull; Sistem Analisis dan Monitoring Data Inovasi</span>
           </div>
-          <div>&copy; {new Date().getFullYear()} Bapperida Kabupaten Rote Ndao &bull; IGA Kemendagri</div>
+          <div>&copy; {new Date().getFullYear()} Bapperida Kabupaten Rote Ndao &bull; IGA Kemendagri &amp; IIPD</div>
         </div>
       </footer>
 

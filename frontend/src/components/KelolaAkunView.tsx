@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { AkunOPD, OPD } from '../types';
-import { Search, Plus, X, KeyRound, UserCheck, UserX } from 'lucide-react';
+import { Search, Plus, X, KeyRound, UserCheck, UserX, ShieldCheck } from 'lucide-react';
 
 interface KelolaAkunViewProps {
   akunList: AkunOPD[];
@@ -12,10 +12,13 @@ interface KelolaAkunViewProps {
     opd_id: number;
     nip?: string;
     telepon?: string;
+    is_admin_opd?: boolean;
   }) => Promise<void>;
   onNonaktifkan: (id: number) => Promise<void>;
   onAktifkan: (id: number) => Promise<void>;
   onResetSandi: (id: number, password: string) => Promise<void>;
+  // Menunjuk/mencabut admin OPD: hanya admin OPD yang boleh mengisi Satuan Perangkat Daerah.
+  onAturAdminOpd: (id: number, isAdminOpd: boolean) => Promise<void>;
 }
 
 export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
@@ -25,6 +28,7 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
   onNonaktifkan,
   onAktifkan,
   onResetSandi,
+  onAturAdminOpd,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -37,6 +41,7 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
   const [opdId, setOpdId] = useState<number>(opdList[0]?.id || 0);
   const [nip, setNip] = useState('');
   const [telepon, setTelepon] = useState('');
+  const [isAdminOpd, setIsAdminOpd] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Reset password form state
@@ -57,6 +62,7 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
     setOpdId(opdList[0]?.id || 0);
     setNip('');
     setTelepon('');
+    setIsAdminOpd(false);
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -74,6 +80,7 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
         opd_id: opdId,
         nip,
         telepon,
+        is_admin_opd: isAdminOpd,
       });
       resetCreateForm();
       setShowCreateModal(false);
@@ -162,6 +169,7 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
                 <th className="py-3.5 px-4">Nama</th>
                 <th className="py-3.5 px-4">OPD</th>
                 <th className="py-3.5 px-4 text-center">Status</th>
+                <th className="py-3.5 px-4 text-center">Admin OPD</th>
                 <th className="py-3.5 px-4 text-center">Aksi</th>
               </tr>
             </thead>
@@ -181,6 +189,31 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
                         Nonaktif
                       </span>
                     )}
+                  </td>
+                  <td className="py-3 px-4 text-center">
+                    <button
+                      onClick={async () => {
+                        const jadi = !akun.is_admin_opd;
+                        const pesan = jadi
+                          ? `Jadikan ${akun.username} admin OPD ${akun.opd.singkatan || akun.opd.kode}? Akun ini akan bisa mengisi Satuan Perangkat Daerah OPD tersebut.`
+                          : `Cabut hak admin OPD dari ${akun.username}?`;
+                        if (!window.confirm(pesan)) return;
+                        try {
+                          await onAturAdminOpd(akun.id, jadi);
+                        } catch (e: any) {
+                          alert(e.message || 'Gagal mengubah hak admin OPD.');
+                        }
+                      }}
+                      title={akun.is_admin_opd ? 'Cabut hak admin OPD' : 'Jadikan admin OPD'}
+                      className={`inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full font-bold ${
+                        akun.is_admin_opd
+                          ? 'bg-blue-100 text-blue-800 hover:bg-blue-200'
+                          : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                      }`}
+                    >
+                      <ShieldCheck className="w-3 h-3" />
+                      <span>{akun.is_admin_opd ? 'Ya' : 'Bukan'}</span>
+                    </button>
                   </td>
                   <td className="py-3 px-4">
                     <div className="flex items-center justify-center space-x-2">
@@ -211,7 +244,7 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
               ))}
               {filteredList.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-slate-400">
+                  <td colSpan={6} className="py-10 text-center text-slate-400">
                     Tidak ada akun yang cocok.
                   </td>
                 </tr>
@@ -302,6 +335,18 @@ export const KelolaAkunView: React.FC<KelolaAkunViewProps> = ({
                   />
                 </div>
               </div>
+
+              <label className="flex items-start space-x-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={isAdminOpd}
+                  onChange={(e) => setIsAdminOpd(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  <b>Jadikan admin OPD</b> &mdash; boleh mengisi Satuan Perangkat Daerah (SPD OPD) untuk OPD-nya.
+                </span>
+              </label>
 
               <div className="flex justify-end space-x-2 pt-3 border-t">
                 <button
